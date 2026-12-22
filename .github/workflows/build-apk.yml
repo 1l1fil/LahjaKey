@@ -1,0 +1,113 @@
+name: Build & Publish LahjaKey APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Prepare Gradle wrapper
+        run: chmod +x gradlew
+
+      - name: Configure signing keystore (optional release secrets)
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/lahjakey-release.jks"
+            echo "LAHJA_KEYSTORE_PATH=${RUNNER_TEMP}/lahjakey-release.jks" >> "$GITHUB_ENV"
+            echo "LAHJA_KEYSTORE_PASSWORD=${KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "LAHJA_KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
+            echo "LAHJA_KEY_PASSWORD=${KEY_PASSWORD}" >> "$GITHUB_ENV"
+            echo "mode=release_keystore" >> "$GITHUB_OUTPUT"
+            echo "Using permanent release keystore from GitHub Secrets."
+          else
+            echo "mode=debug_fallback" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release keystore secrets are not set. Signing release APK with Android debug keystore so it installs directly on Android 16. Switching to a permanent keystore later will require uninstalling this APK first."
+          fi
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build installable release APK
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Stage LahjaKey.apk
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/LahjaKey.apk
+          ls -lh dist/LahjaKey.apk
+
+      - name: Upload LahjaKey.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LahjaKey-APK
+          path: dist/LahjaKey.apk
+          retention-days: 30
+
+      - name: Publish downloadable GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            RELEASE_TITLE="LahjaKey ${GITHUB_REF_NAME}"
+          else
+            TAG_NAME="latest"
+            RELEASE_TITLE="LahjaKey Latest Build"
+          fi
+
+          if [ "$SIGNING_MODE" = "debug_fallback" ]; then
+            SIGN_NOTE="⚠️ **تنبيه التوقيع:** تم توقيع هذا البناء مؤقتاً بمفتاح التطوير (Debug Keystore) لأنه لم تُضف أسرار Keystore الدائمة بعد. التطبيق جاهز للتثبيت المباشر على أندرويد 16، لكن عند إضافة مفتاح توقيع دائم لاحقاً ستحتاج لحذف النسخة القديمة قبل تثبيت النسخة الموقّعة بالمفتاح الدائم."
+          else
+            SIGN_NOTE="✅ تم توقيع هذا الإصدار بمفتاح الإصدار الدائم (Release Keystore)."
+          fi
+
+          cat > "${RUNNER_TEMP}/release_notes.md" <<EOF
+          ## لهجة كي (LahjaKey) — بناء مباشر لهواتف أندرويد
+
+          حمّل ملف **LahjaKey.apk** أدناه وثبّته مباشرة على هاتفك.
+
+          - يدعم 15 لهجة عربية + 7 نبرات أسلوب
+          - محرك Gemini 3.5 Flash-Lite (أدخل مفتاحك من Google AI Studio داخل التطبيق)
+          - بناء من commit: \`${GITHUB_SHA::7}\`
+
+          ${SIGN_NOTE}
+          EOF
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/LahjaKey.apk --clobber
+            gh release edit "$TAG_NAME" --title "$RELEASE_TITLE" --notes-file "${RUNNER_TEMP}/release_notes.md"
+          else
+            gh release create "$TAG_NAME" dist/LahjaKey.apk \
+              --title "$RELEASE_TITLE" \
+              --notes-file "${RUNNER_TEMP}/release_notes.md"
+          fi
