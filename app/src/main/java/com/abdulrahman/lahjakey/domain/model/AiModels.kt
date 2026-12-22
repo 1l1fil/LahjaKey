@@ -65,6 +65,7 @@ enum class ThinkingLevel(
 enum class ResultSource {
     API,
     CACHE,
+    LOCAL_ENGINE,
     OFFLINE_PHRASEBOOK
 }
 
@@ -72,6 +73,7 @@ enum class AiErrorType {
     MISSING_API_KEY,
     INVALID_API_KEY,
     QUOTA_EXCEEDED,
+    SAFETY_BLOCKED,
     OFFLINE,
     TIMEOUT,
     MODEL_NOT_FOUND,
@@ -86,7 +88,8 @@ sealed interface ConversionResult {
         val text: String,
         val source: ResultSource,
         val latencyMs: Long,
-        val approxTokens: Int
+        val approxTokens: Int,
+        val usedApiFallback: Boolean = false
     ) : ConversionResult
 
     data class QuickRepliesSuccess(

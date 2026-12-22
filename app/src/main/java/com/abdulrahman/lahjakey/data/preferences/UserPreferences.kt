@@ -16,12 +16,28 @@ enum class AppLanguage(val code: String) {
     }
 }
 
+enum class ConversionMode(
+    val id: String,
+    val arabicLabel: String,
+    val englishLabel: String
+) {
+    AUTO("auto", "تلقائي: API + محلي", "Auto: API + Local"),
+    LOCAL_ONLY("local_only", "محلي فقط (أوفلاين)", "Local Only (Offline)"),
+    API_ONLY("api_only", "API فقط", "API Only");
+
+    companion object {
+        fun fromId(id: String): ConversionMode =
+            entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 enum class KeyboardThemeId(
     val id: String,
     val arabicName: String,
     val englishName: String,
     val isDark: Boolean
 ) {
+    DARK_SLATE_GBOARD("dark_slate_gboard", "داكن سلايت (الافتراضي)", "Dark Slate / Charcoal", true),
     OBSIDIAN_AMOLED("obsidian_amoled", "أوبسيديان AMOLED", "Obsidian AMOLED", true),
     ROYAL_BLUE_STUDIO("royal_blue_studio", "أزرق ملكي", "Royal Blue Studio", true),
     CLEAN_MIST_LIGHT("clean_mist_light", "ضباب فاتح", "Clean Mist Light", false),
@@ -31,14 +47,14 @@ enum class KeyboardThemeId(
 
     companion object {
         fun fromId(id: String): KeyboardThemeId =
-            entries.firstOrNull { it.id == id } ?: OBSIDIAN_AMOLED
+            entries.firstOrNull { it.id == id } ?: DARK_SLATE_GBOARD
     }
 }
 
-enum class HeightPreset(val id: String, val scale: Float, val arabicName: String, val englishName: String) {
-    COMPACT("compact", 0.88f, "مضغوط", "Compact"),
-    NORMAL("normal", 1.0f, "عادي", "Normal"),
-    TALL("tall", 1.15f, "مرتفع", "Tall")
+enum class HeightPreset(val id: String, val rowHeightDp: Int, val arabicName: String, val englishName: String) {
+    NORMAL("normal", 58, "عادي (58dp)", "Normal (58dp)"),
+    TALL("tall", 64, "مرتفع (64dp)", "Tall (64dp)"),
+    EXTRA_TALL("extra_tall", 70, "مرتفع جداً (70dp)", "Extra Tall (70dp)")
 }
 
 enum class OneHandedMode(val id: String) {
@@ -61,15 +77,19 @@ data class UserPreferences(
     val pinnedDialectIds: List<String> = ArabicDialect.defaultPinnedIds,
     val autoDiacritics: Boolean = false,
     val showBeforeAfterPreview: Boolean = true,
+    val conversionMode: ConversionMode = ConversionMode.AUTO,
+    val unfilteredSlangMode: Boolean = true,
+    val showQuickDialectBar: Boolean = false,
+    val showBottomSystemStrip: Boolean = false,
     val modelPresetId: String = ModelPreset.GEMINI_3_5_FLASH_LITE.id,
     val customModelId: String = "",
     val heliumThinkingLevel: String = ThinkingLevel.MINIMAL.apiValue,
-    val themeId: KeyboardThemeId = KeyboardThemeId.OBSIDIAN_AMOLED,
+    val themeId: KeyboardThemeId = KeyboardThemeId.DARK_SLATE_GBOARD,
     val useDynamicColor: Boolean = false,
-    val showKeyBorders: Boolean = true,
-    val showNumbersRow: Boolean = true,
-    val keyboardHeightScale: Float = 1.0f,
-    val bottomSafeSpacingDp: Int = 8,
+    val showKeyBorders: Boolean = false,
+    val showNumbersRow: Boolean = false,
+    val keyRowHeightDp: Int = 64,
+    val bottomSafeSpacingDp: Int = 14,
     val hapticStrengthMs: Int = 18,
     val keyClickSound: Boolean = false,
     val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
@@ -97,9 +117,15 @@ data class UserPreferences(
         get() = ThinkingLevel.fromApiValue(heliumThinkingLevel)
 
     companion object {
+        const val MIN_ROW_HEIGHT_DP = 48
+        const val MAX_ROW_HEIGHT_DP = 76
+        const val DEFAULT_ROW_HEIGHT_DP = 64
+        const val MAX_RECENT_EMOJIS = 36
+
         val defaultRecentEmojis: List<String> = listOf(
             "😂", "❤️", "😊", "🙏", "👍", "🔥", "😍", "🥰",
-            "🤍", "✨", "😅", "🤣", "🎉", "🌹", "💯", "😎"
+            "🤍", "✨", "😅", "🤣", "🎉", "🌹", "💯", "😎",
+            "🥺", "😭", "😘", "🫶", "🇮🇶", "☕", "👏", "🤝"
         )
     }
 }

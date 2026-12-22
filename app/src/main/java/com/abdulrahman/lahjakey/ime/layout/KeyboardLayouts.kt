@@ -1,8 +1,10 @@
 package com.abdulrahman.lahjakey.ime.layout
 
 /**
- * Pre-computed immutable keyboard layout grids to avoid per-recomposition allocations
- * and maintain 120Hz typing responsiveness.
+ * Exact Gboard-style Material You Arabic layout (11 aligned columns, physical LEFT -> RIGHT)
+ * plus English QWERTY, Symbols Page 1 & 2 (with Tashkeel & regional letters).
+ *
+ * CRITICAL: Always render rows inside LayoutDirection.Ltr so physical column order never mirrors.
  */
 object KeyboardLayouts {
 
@@ -32,75 +34,86 @@ object KeyboardLayouts {
         KeySpec("enum_0", "0", "0", longPressOptions = listOf("°"))
     )
 
-    // Includes full hamza/ta-marbuta/alif-maqsura AND Iraqi/regional extended letters (پ چ گ ڤ ـ)
+    // EXACT 11-column Gboard Arabic layout (physical LEFT -> RIGHT)
     val arabicRows: List<List<KeySpec>> = listOf(
+        // Row 1 (11 keys, digit hints 1..0 on cols 0..9, col 10 'ج' has no digit hint)
         listOf(
-            KeySpec("ar_dad", "ض", longPressOptions = listOf("ظ", "ضَ", "ضِ", "ضُ", "ضْ")),
-            KeySpec("ar_sad", "ص", longPressOptions = listOf("صَ", "صِ", "صُ", "صْ")),
-            KeySpec("ar_tha", "ث", longPressOptions = listOf("ثَ", "ثِ", "ثُ", "ثْ")),
-            KeySpec("ar_qaf", "ق", longPressOptions = listOf("ڤ", "گ", "قَ", "قِ", "قُ"), secondaryHint = "گ"),
-            KeySpec("ar_fa", "ف", longPressOptions = listOf("ڤ", "فَ", "فِ", "فُ", "فْ"), secondaryHint = "ڤ"),
-            KeySpec("ar_ghain", "غ", longPressOptions = listOf("غَ", "غِ", "غُ", "غْ")),
-            KeySpec("ar_ain", "ع", longPressOptions = listOf("عَ", "عِ", "عُ", "عْ")),
-            KeySpec("ar_ha", "ه", longPressOptions = listOf("ة", "ھ", "هَ", "هِ", "هُ"), secondaryHint = "ة"),
-            KeySpec("ar_kha", "خ", longPressOptions = listOf("خَ", "خِ", "خُ", "خْ")),
-            KeySpec("ar_haa", "ح", longPressOptions = listOf("حَ", "حِ", "حُ", "حْ")),
-            KeySpec("ar_jim", "ج", longPressOptions = listOf("چ", "جَ", "جِ", "جُ", "جْ"), secondaryHint = "چ"),
-            KeySpec("ar_dal", "د", longPressOptions = listOf("ذ", "دَ", "دِ", "دُ", "دْ"), secondaryHint = "ذ")
+            KeySpec("ar_dad", "ض", longPressOptions = listOf("1", "١", "ضَ", "ضِ", "ضُ", "ضْ"), secondaryHint = "1"),
+            KeySpec("ar_sad", "ص", longPressOptions = listOf("2", "٢", "صَ", "صِ", "صُ", "صْ"), secondaryHint = "2"),
+            KeySpec("ar_tha", "ث", longPressOptions = listOf("3", "٣", "ثَ", "ثِ", "ثُ", "ثْ"), secondaryHint = "3"),
+            KeySpec("ar_qaf", "ق", longPressOptions = listOf("4", "٤", "گ", "قَ", "قِ", "قُ"), secondaryHint = "4"),
+            KeySpec("ar_fa", "ف", longPressOptions = listOf("5", "٥", "ڤ", "فَ", "فِ", "فُ"), secondaryHint = "5"),
+            KeySpec("ar_ghain", "غ", longPressOptions = listOf("6", "٦", "غَ", "غِ", "غُ", "غْ"), secondaryHint = "6"),
+            KeySpec("ar_ain", "ع", longPressOptions = listOf("7", "٧", "عَ", "عِ", "عُ", "عْ"), secondaryHint = "7"),
+            KeySpec("ar_ha", "ه", longPressOptions = listOf("8", "٨", "ة", "ھ", "هَ", "هِ"), secondaryHint = "8"),
+            KeySpec("ar_kha", "خ", longPressOptions = listOf("9", "٩", "خَ", "خِ", "خُ", "خْ"), secondaryHint = "9"),
+            KeySpec("ar_haa", "ح", longPressOptions = listOf("0", "٠", "حَ", "حِ", "حُ", "حْ"), secondaryHint = "0"),
+            KeySpec("ar_jim", "ج", longPressOptions = listOf("چ", "جَ", "جِ", "جُ", "جْ"))
         ),
+        // Row 2 (11 keys)
         listOf(
             KeySpec("ar_shin", "ش", longPressOptions = listOf("شَ", "شِ", "شُ", "شْ")),
             KeySpec("ar_sin", "س", longPressOptions = listOf("سَ", "سِ", "سُ", "سْ")),
-            KeySpec("ar_ya", "ي", longPressOptions = listOf("ى", "ئ", "يَ", "يِ", "يُ"), secondaryHint = "ى"),
-            KeySpec("ar_ba", "ب", longPressOptions = listOf("پ", "بَ", "بِ", "بُ", "بْ"), secondaryHint = "پ"),
-            KeySpec("ar_lam", "ل", longPressOptions = listOf("لا", "لأ", "لإ", "لآ", "لَ"), secondaryHint = "لا"),
-            KeySpec("ar_alif", "ا", longPressOptions = listOf("أ", "إ", "آ", "ء", "ؤ", "ئ", "ى"), secondaryHint = "أ"),
-            KeySpec("ar_ta", "ت", longPressOptions = listOf("ة", "تَ", "تِ", "تُ", "تْ"), secondaryHint = "ة"),
+            KeySpec("ar_ya", "ي", longPressOptions = listOf("ئ", "ى", "يَ", "يِ", "يُ")),
+            KeySpec("ar_ba", "ب", longPressOptions = listOf("پ", "بَ", "بِ", "بُ", "بْ")),
+            KeySpec("ar_lam", "ل", longPressOptions = listOf("لا", "لأ", "لإ", "لآ", "لَ")),
+            KeySpec("ar_alif", "ا", longPressOptions = listOf("أ", "إ", "آ", "ٱ", "ء")),
+            KeySpec("ar_ta", "ت", longPressOptions = listOf("ة", "تَ", "تِ", "تُ", "تْ")),
             KeySpec("ar_nun", "ن", longPressOptions = listOf("نَ", "نِ", "نُ", "نْ")),
             KeySpec("ar_mim", "م", longPressOptions = listOf("مَ", "مِ", "مُ", "مْ")),
-            KeySpec("ar_kaf", "ك", longPressOptions = listOf("گ", "چ", "ک", "كَ", "كِ", "كُ"), secondaryHint = "گ"),
-            KeySpec("ar_ta_emph", "ط", longPressOptions = listOf("ظ", "ـ", "طَ", "طِ", "طُ"), secondaryHint = "ـ")
+            KeySpec("ar_kaf", "ك", longPressOptions = listOf("گ", "ک", "كَ", "كِ", "كُ")),
+            KeySpec("ar_ta_emph", "ط", longPressOptions = listOf("ظ", "ـ", "طَ", "طِ", "طُ"))
         ),
+        // Row 3 (10 letter keys + Backspace aligned in column 11)
         listOf(
-            KeySpec("ar_alt", "أ/ً", "", type = KeyType.ARABIC_ALT_TOGGLE, weight = 1.35f),
             KeySpec("ar_dhal", "ذ", longPressOptions = listOf("د", "ظ")),
-            KeySpec("ar_za_emph", "ظ", longPressOptions = listOf("ط", "ض")),
-            KeySpec("ar_zay", "ز", longPressOptions = listOf("ر", "ژ")),
-            KeySpec("ar_waw", "و", longPressOptions = listOf("ؤ", "وَ", "وِ", "وُ"), secondaryHint = "ؤ"),
-            KeySpec("ar_ta_marb", "ة", longPressOptions = listOf("ه", "ت")),
-            KeySpec("ar_alif_maq", "ى", longPressOptions = listOf("ي", "ئ", "أ", "إ", "آ")),
+            KeySpec("ar_hamza", "ء", longPressOptions = listOf("أ", "إ", "آ", "ؤ", "ئ")),
+            KeySpec("ar_waw_hamza", "ؤ", longPressOptions = listOf("و", "ء", "ئ")),
             KeySpec("ar_ra", "ر", longPressOptions = listOf("ز", "رَ", "رِ", "رُ")),
-            KeySpec("ar_ya_hamza", "ئ", longPressOptions = listOf("ء", "ؤ", "أ", "إ", "آ")),
-            KeySpec("ar_waw_hamza", "ؤ", longPressOptions = listOf("ء", "ئ", "و")),
-            KeySpec("ar_bs", "⌫", "", type = KeyType.BACKSPACE, weight = 1.45f)
+            KeySpec("ar_alif_maq", "ى", longPressOptions = listOf("ي", "ئ", "ٱ")),
+            KeySpec("ar_ta_marb", "ة", longPressOptions = listOf("ه", "ت")),
+            KeySpec("ar_waw", "و", longPressOptions = listOf("ؤ", "وَ", "وِ", "وُ")),
+            KeySpec("ar_zay", "ز", longPressOptions = listOf("ر", "ژ")),
+            KeySpec("ar_za_emph", "ظ", longPressOptions = listOf("ط", "ض")),
+            KeySpec("ar_dal", "د", longPressOptions = listOf("ذ", "دَ", "دِ", "دُ")),
+            KeySpec("ar_bs", "⌫", "", type = KeyType.BACKSPACE, weight = 1f, isBorderlessIcon = true)
         ),
+        // Row 4 (6 bottom action controls, physical LEFT -> RIGHT)
         listOf(
-            KeySpec("ar_sym", "?123", "", type = KeyType.SWITCH_SYMBOLS, weight = 1.35f),
-            KeySpec("ar_lang", "EN", "", type = KeyType.LANGUAGE_SWITCH, weight = 1.05f),
-            KeySpec("ar_globe", "🌐", "", type = KeyType.GLOBE_IME_SWITCH, weight = 0.95f),
-            KeySpec("ar_space", "العربية", " ", type = KeyType.SPACE, weight = 4.1f),
-            KeySpec("ar_comma", "،", "،", weight = 0.95f, longPressOptions = listOf("؛", "؟", "!", ":", "«", "»", "ـ")),
-            KeySpec("ar_dot", ".", ".", weight = 0.95f, longPressOptions = listOf("؟", "!", "،", "؛", ":", "…", "/")),
-            KeySpec("ar_enter", "↵", "\n", type = KeyType.ENTER, weight = 1.45f)
+            KeySpec("ar_sym", "؟123", "", type = KeyType.SWITCH_SYMBOLS, weight = 1.55f, isCapsule = true),
+            KeySpec("ar_comma", "،", "،", weight = 1.0f, longPressOptions = listOf("؛", "؟", "!", ":", "ـ", "«", "»")),
+            KeySpec("ar_emoji", "☺", "", type = KeyType.EMOJI_TOGGLE, weight = 1.0f),
+            KeySpec("ar_space", "العربية", " ", type = KeyType.SPACE, weight = 4.55f),
+            KeySpec(
+                id = "ar_dot",
+                label = ".",
+                output = ".",
+                weight = 1.0f,
+                secondaryHint = "·",
+                longPressOptions = listOf(".", "،", "؟", "!", ":", "؛", "…", "\"", "'", "-", "(", ")")
+            ),
+            KeySpec("ar_enter", "↵", "\n", type = KeyType.ENTER, weight = 1.9f, isCapsule = true)
         )
     )
 
+    // Tashkeel & regional extended letters page (accessible via Symbols page 2 or alt toggle)
     val arabicAltRows: List<List<KeySpec>> = listOf(
         listOf(
             KeySpec("alt_alif_h", "أ"),
             KeySpec("alt_alif_b", "إ"),
             KeySpec("alt_alif_m", "آ"),
+            KeySpec("alt_alif_w", "ٱ"),
             KeySpec("alt_hamza", "ء"),
             KeySpec("alt_waw_h", "ؤ"),
             KeySpec("alt_ya_h", "ئ"),
             KeySpec("alt_ta_m", "ة"),
             KeySpec("alt_alif_maq", "ى"),
             KeySpec("alt_tatweel", "ـ"),
-            KeySpec("alt_pe", "پ"),
-            KeySpec("alt_che", "چ"),
-            KeySpec("alt_gaf", "گ")
+            KeySpec("alt_pe", "پ")
         ),
         listOf(
+            KeySpec("alt_che", "چ"),
+            KeySpec("alt_gaf", "گ"),
             KeySpec("alt_ve", "ڤ"),
             KeySpec("alt_zhe", "ژ"),
             KeySpec("alt_la", "لا"),
@@ -109,12 +122,11 @@ object KeyboardLayouts {
             KeySpec("alt_lam", "لآ"),
             KeySpec("alt_fatha", "\u064E", "\u064E"),
             KeySpec("alt_fathatan", "\u064B", "\u064B"),
-            KeySpec("alt_damma", "\u064F", "\u064F"),
-            KeySpec("alt_dammatan", "\u064C", "\u064C"),
-            KeySpec("alt_kasra", "\u0650", "\u0650")
+            KeySpec("alt_damma", "\u064F", "\u064F")
         ),
         listOf(
-            KeySpec("alt_back", "أبج", "", type = KeyType.ARABIC_ALT_TOGGLE, weight = 1.45f),
+            KeySpec("alt_dammatan", "\u064C", "\u064C"),
+            KeySpec("alt_kasra", "\u0650", "\u0650"),
             KeySpec("alt_kasratan", "\u064D", "\u064D"),
             KeySpec("alt_sukun", "\u0652", "\u0652"),
             KeySpec("alt_shadda", "\u0651", "\u0651"),
@@ -123,24 +135,30 @@ object KeyboardLayouts {
             KeySpec("alt_semi", "؛"),
             KeySpec("alt_open_q", "«"),
             KeySpec("alt_close_q", "»"),
-            KeySpec("alt_excl", "!"),
-            KeySpec("alt_bs", "⌫", "", type = KeyType.BACKSPACE, weight = 1.45f)
+            KeySpec("alt_bs", "⌫", "", type = KeyType.BACKSPACE, weight = 1f, isBorderlessIcon = true)
         ),
-        arabicRows[3]
+        listOf(
+            KeySpec("alt_back", "أبج", "", type = KeyType.SWITCH_LETTERS, weight = 1.55f, isCapsule = true),
+            KeySpec("alt_sym", "؟123", "", type = KeyType.SWITCH_SYMBOLS, weight = 1.2f),
+            KeySpec("alt_emoji", "☺", "", type = KeyType.EMOJI_TOGGLE, weight = 1.0f),
+            KeySpec("alt_space", "العربية", " ", type = KeyType.SPACE, weight = 4.35f),
+            KeySpec("alt_dot", ".", ".", weight = 1.0f),
+            KeySpec("alt_enter", "↵", "\n", type = KeyType.ENTER, weight = 1.9f, isCapsule = true)
+        )
     )
 
     val englishRowsLower: List<List<KeySpec>> = listOf(
         listOf(
-            KeySpec("en_q", "q", longPressOptions = listOf("1")),
-            KeySpec("en_w", "w", longPressOptions = listOf("2")),
-            KeySpec("en_e", "e", longPressOptions = listOf("3", "é", "è", "ê", "ë")),
-            KeySpec("en_r", "r", longPressOptions = listOf("4")),
-            KeySpec("en_t", "t", longPressOptions = listOf("5")),
-            KeySpec("en_y", "y", longPressOptions = listOf("6")),
-            KeySpec("en_u", "u", longPressOptions = listOf("7", "ú", "ù", "û", "ü")),
-            KeySpec("en_i", "i", longPressOptions = listOf("8", "í", "ì", "î", "ï")),
-            KeySpec("en_o", "o", longPressOptions = listOf("9", "ó", "ò", "ô", "ö")),
-            KeySpec("en_p", "p", longPressOptions = listOf("0"))
+            KeySpec("en_q", "q", longPressOptions = listOf("1"), secondaryHint = "1"),
+            KeySpec("en_w", "w", longPressOptions = listOf("2"), secondaryHint = "2"),
+            KeySpec("en_e", "e", longPressOptions = listOf("3", "é", "è", "ê", "ë"), secondaryHint = "3"),
+            KeySpec("en_r", "r", longPressOptions = listOf("4"), secondaryHint = "4"),
+            KeySpec("en_t", "t", longPressOptions = listOf("5"), secondaryHint = "5"),
+            KeySpec("en_y", "y", longPressOptions = listOf("6"), secondaryHint = "6"),
+            KeySpec("en_u", "u", longPressOptions = listOf("7", "ú", "ù", "û", "ü"), secondaryHint = "7"),
+            KeySpec("en_i", "i", longPressOptions = listOf("8", "í", "ì", "î", "ï"), secondaryHint = "8"),
+            KeySpec("en_o", "o", longPressOptions = listOf("9", "ó", "ò", "ô", "ö"), secondaryHint = "9"),
+            KeySpec("en_p", "p", longPressOptions = listOf("0"), secondaryHint = "0")
         ),
         listOf(
             KeySpec("en_a", "a", longPressOptions = listOf("@", "á", "à", "â", "ä")),
@@ -162,16 +180,22 @@ object KeyboardLayouts {
             KeySpec("en_b", "b", longPressOptions = listOf(";")),
             KeySpec("en_n", "n", longPressOptions = listOf("!")),
             KeySpec("en_m", "m", longPressOptions = listOf("?")),
-            KeySpec("en_bs", "⌫", "", type = KeyType.BACKSPACE, weight = 1.45f)
+            KeySpec("en_bs", "⌫", "", type = KeyType.BACKSPACE, weight = 1.45f, isBorderlessIcon = true)
         ),
         listOf(
-            KeySpec("en_sym", "?123", "", type = KeyType.SWITCH_SYMBOLS, weight = 1.35f),
-            KeySpec("en_lang", "عربي", "", type = KeyType.LANGUAGE_SWITCH, weight = 1.05f),
-            KeySpec("en_globe", "🌐", "", type = KeyType.GLOBE_IME_SWITCH, weight = 0.95f),
-            KeySpec("en_space", "English", " ", type = KeyType.SPACE, weight = 4.1f),
-            KeySpec("en_comma", ",", ",", weight = 0.95f, longPressOptions = listOf(";", ":", "!", "?")),
-            KeySpec("en_dot", ".", ".", weight = 0.95f, longPressOptions = listOf("?", "!", ",", ":", "…", "/", "@")),
-            KeySpec("en_enter", "↵", "\n", type = KeyType.ENTER, weight = 1.45f)
+            KeySpec("en_sym", "?123", "", type = KeyType.SWITCH_SYMBOLS, weight = 1.55f, isCapsule = true),
+            KeySpec("en_comma", ",", ",", weight = 1.0f, longPressOptions = listOf(";", ":", "!", "?")),
+            KeySpec("en_emoji", "☺", "", type = KeyType.EMOJI_TOGGLE, weight = 1.0f),
+            KeySpec("en_space", "English", " ", type = KeyType.SPACE, weight = 4.55f),
+            KeySpec(
+                id = "en_dot",
+                label = ".",
+                output = ".",
+                weight = 1.0f,
+                secondaryHint = "·",
+                longPressOptions = listOf(".", ",", "?", "!", ":", ";", "…", "\"", "'", "-", "(", ")")
+            ),
+            KeySpec("en_enter", "↵", "\n", type = KeyType.ENTER, weight = 1.9f, isCapsule = true)
         )
     )
 
@@ -219,15 +243,16 @@ object KeyboardLayouts {
             KeySpec("s1_semi", ";", longPressOptions = listOf("؛")),
             KeySpec("s1_excl", "!"),
             KeySpec("s1_qmark", "?", longPressOptions = listOf("؟")),
-            KeySpec("s1_bs", "⌫", "", type = KeyType.BACKSPACE, weight = 1.45f)
+            KeySpec("s1_bs", "⌫", "", type = KeyType.BACKSPACE, weight = 1.45f, isBorderlessIcon = true)
         ),
         listOf(
-            KeySpec("s1_abc", "أبج/ABC", "", type = KeyType.SWITCH_LETTERS, weight = 1.65f),
-            KeySpec("s1_globe", "🌐", "", type = KeyType.GLOBE_IME_SWITCH, weight = 0.95f),
-            KeySpec("s1_space", " ", " ", type = KeyType.SPACE, weight = 4.3f),
+            KeySpec("s1_abc", "أبج/ABC", "", type = KeyType.SWITCH_LETTERS, weight = 1.55f, isCapsule = true),
+            KeySpec("s1_tashkeel", "تشكيل", "", type = KeyType.ARABIC_ALT_TOGGLE, weight = 1.15f),
+            KeySpec("s1_lang", "AR/EN", "", type = KeyType.LANGUAGE_SWITCH, weight = 1.15f),
+            KeySpec("s1_space", " ", " ", type = KeyType.SPACE, weight = 3.25f),
             KeySpec("s1_arcomma", "،", "،", weight = 0.95f),
             KeySpec("s1_dot", ".", ".", weight = 0.95f),
-            KeySpec("s1_enter", "↵", "\n", type = KeyType.ENTER, weight = 1.45f)
+            KeySpec("s1_enter", "↵", "\n", type = KeyType.ENTER, weight = 1.9f, isCapsule = true)
         )
     )
 
@@ -257,15 +282,15 @@ object KeyboardLayouts {
             KeySpec("s2_sec", "§")
         ),
         listOf(
-            KeySpec("s2_back", "?123", "", type = KeyType.SWITCH_SYMBOLS, weight = 1.45f),
-            KeySpec("s2_lbrack", "["),
-            KeySpec("s2_rbrack", "]"),
-            KeySpec("s2_lt", "<", longPressOptions = listOf("≤", "«")),
-            KeySpec("s2_gt", ">", longPressOptions = listOf("≥", "»")),
+            KeySpec("s2_back", "؟123", "", type = KeyType.SWITCH_SYMBOLS, weight = 1.45f),
+            KeySpec("s2_fatha", "\u064E", "\u064E"),
+            KeySpec("s2_damma", "\u064F", "\u064F"),
+            KeySpec("s2_kasra", "\u0650", "\u0650"),
+            KeySpec("s2_sukun", "\u0652", "\u0652"),
+            KeySpec("s2_shadda", "\u0651", "\u0651"),
+            KeySpec("s2_tatweel", "ـ", "ـ"),
             KeySpec("s2_ar_q", "؟"),
-            KeySpec("s2_ar_semi", "؛"),
-            KeySpec("s2_copy", "©"),
-            KeySpec("s2_bs", "⌫", "", type = KeyType.BACKSPACE, weight = 1.45f)
+            KeySpec("s2_bs", "⌫", "", type = KeyType.BACKSPACE, weight = 1.45f, isBorderlessIcon = true)
         ),
         symbolsPage1[3]
     )

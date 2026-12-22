@@ -8,6 +8,7 @@ enum class KeyType {
     BACKSPACE,
     ENTER,
     SPACE,
+    EMOJI_TOGGLE,
     SWITCH_SYMBOLS,
     SWITCH_SYMBOLS_PAGE_2,
     SWITCH_LETTERS,
@@ -47,5 +48,7 @@ data class KeySpec(
     val type: KeyType = KeyType.CHAR,
     val weight: Float = 1f,
     val longPressOptions: List<String> = emptyList(),
-    val secondaryHint: String? = null
+    val secondaryHint: String? = null,
+    val isCapsule: Boolean = false,
+    val isBorderlessIcon: Boolean = false
 )

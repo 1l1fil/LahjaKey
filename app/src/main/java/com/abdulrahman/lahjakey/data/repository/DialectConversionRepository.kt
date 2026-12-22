@@ -5,6 +5,8 @@ import com.abdulrahman.lahjakey.ai.GeminiApiResult
 import com.abdulrahman.lahjakey.ai.GeminiResponseParser
 import com.abdulrahman.lahjakey.data.local.ConversionCacheDao
 import com.abdulrahman.lahjakey.data.local.ConversionCacheEntity
+import com.abdulrahman.lahjakey.data.local.CustomLexiconDao
+import com.abdulrahman.lahjakey.data.preferences.ConversionMode
 import com.abdulrahman.lahjakey.data.preferences.UserPreferencesRepository
 import com.abdulrahman.lahjakey.domain.model.AiErrorType
 import com.abdulrahman.lahjakey.domain.model.ArabicDialect
@@ -13,7 +15,9 @@ import com.abdulrahman.lahjakey.domain.model.ConversionResult
 import com.abdulrahman.lahjakey.domain.model.ResultSource
 import com.abdulrahman.lahjakey.domain.model.SmartActionType
 import com.abdulrahman.lahjakey.domain.model.ToneModifier
+import com.abdulrahman.lahjakey.domain.offline.LocalDialectEngine
 import com.abdulrahman.lahjakey.domain.offline.OfflinePhrasebook
+import com.abdulrahman.lahjakey.domain.offline.model.CustomLexiconRule
 import com.abdulrahman.lahjakey.domain.prompt.PromptBuilder
 import com.abdulrahman.lahjakey.domain.util.CacheKeyNormalizer
 import kotlinx.coroutines.Dispatchers
@@ -21,8 +25,10 @@ import kotlinx.coroutines.withContext
 
 class DialectConversionRepository(
     private val cacheDao: ConversionCacheDao,
+    private val customLexiconDao: CustomLexiconDao,
     private val prefsRepo: UserPreferencesRepository,
-    private val geminiClient: GeminiApiClient
+    private val geminiClient: GeminiApiClient,
+    private val localDialectEngine: LocalDialectEngine
 ) {
 
     suspend fun transform(
@@ -32,7 +38,8 @@ class DialectConversionRepository(
         tone: ToneModifier,
         autoDiacritics: Boolean,
         bypassCache: Boolean = false,
-        allowCaching: Boolean = true
+        allowCaching: Boolean = true,
+        forceApiOnly: Boolean = false
     ): ConversionResult = withContext(Dispatchers.IO) {
         val cleanSource = sourceText.trim()
         if (cleanSource.isEmpty()) {
@@ -43,16 +50,20 @@ class DialectConversionRepository(
             )
         }
 
+        val prefs = prefsRepo.current()
+        val unfiltered = prefs.unfilteredSlangMode
+        val mode = if (forceApiOnly) ConversionMode.API_ONLY else prefs.conversionMode
+
         val cacheKey = CacheKeyNormalizer.buildCacheKey(
             sourceText = cleanSource,
             dialectId = dialect.id,
             toneId = tone.id,
             actionType = action,
             autoDiacritics = autoDiacritics
-        )
+        ) + if (unfiltered) "|u1" else "|u0"
 
         // 1. Check Room cache first for 0ms repeat conversions
-        if (!bypassCache && allowCaching && action != SmartActionType.QUICK_REPLIES) {
+        if (!bypassCache && allowCaching && action != SmartActionType.QUICK_REPLIES && mode != ConversionMode.LOCAL_ONLY) {
             val cached = cacheDao.findByKey(cacheKey)
             if (cached != null) {
                 cacheDao.recordHit(cacheKey, System.currentTimeMillis())
@@ -66,41 +77,59 @@ class DialectConversionRepository(
             }
         }
 
-        // 2. Call Gemini API if key exists
-        val prefs = prefsRepo.current()
+        // Load user-editable custom lexicon overrides for this dialect
+        val customEntities = runCatching { customLexiconDao.getForDialect(dialect.id) }.getOrDefault(emptyList())
+        val customRules = customEntities.map {
+            CustomLexiconRule(
+                conceptKey = it.conceptKey,
+                sourceText = it.sourceText,
+                targetDialect = it.targetDialect,
+                replacement = it.replacement,
+                category = it.category,
+                priority = it.priority,
+                isAdultOrSlang = it.isAdultOrSlang
+            )
+        }
+
+        // 2. Local-only instant mode
+        if (mode == ConversionMode.LOCAL_ONLY && action == SmartActionType.CONVERT_DIALECT) {
+            return@withContext runLocalEngine(cleanSource, dialect, unfiltered, customRules, usedApiFallback = false)
+        }
+
+        // 3. API call (with automatic silent fallback to LocalDialectEngine in AUTO mode)
         val apiKey = prefsRepo.readDecryptedApiKey()
+        if (apiKey.isBlank()) {
+            return@withContext if (mode == ConversionMode.AUTO && action == SmartActionType.CONVERT_DIALECT) {
+                runLocalEngine(cleanSource, dialect, unfiltered, customRules, usedApiFallback = true)
+            } else {
+                ConversionResult.Error(
+                    type = AiErrorType.MISSING_API_KEY,
+                    arabicMessage = "أضف مفتاح Gemini API في الإعدادات (أو فعّل الوضع المحلي).",
+                    englishMessage = "Add your Gemini API key in Settings (or switch to Local Only)."
+                )
+            }
+        }
+
+        val glossaryHints = customRules
+            .filter { unfiltered || !it.isAdultOrSlang }
+            .map { it.sourceText to it.replacement }
+
         val payload = PromptBuilder.build(
             text = cleanSource,
             action = action,
             dialect = dialect,
             tone = tone,
-            autoDiacritics = autoDiacritics
+            autoDiacritics = autoDiacritics,
+            unfilteredSlangMode = unfiltered,
+            customGlossaryHints = glossaryHints
         )
-
-        if (apiKey.isBlank()) {
-            if (action == SmartActionType.CONVERT_DIALECT) {
-                val offlineMatch = OfflinePhrasebook.lookup(cleanSource, dialect)
-                if (offlineMatch != null) {
-                    return@withContext ConversionResult.Success(
-                        text = offlineMatch,
-                        source = ResultSource.OFFLINE_PHRASEBOOK,
-                        latencyMs = 0L,
-                        approxTokens = 0
-                    )
-                }
-            }
-            return@withContext ConversionResult.Error(
-                type = AiErrorType.MISSING_API_KEY,
-                arabicMessage = "أضف مفتاح Gemini API في الإعدادات (أو جرّب عبارات القاموس المحلي مثل: كيف حالك؟).",
-                englishMessage = "Add your Gemini API key in Settings (or try offline phrases like: كيف حالك؟)."
-            )
-        }
 
         val apiResult = geminiClient.generateContent(
             apiKey = apiKey,
             modelId = prefs.resolvedModelId,
             payload = payload,
-            thinkingLevel = prefs.thinkingLevel
+            thinkingLevel = prefs.thinkingLevel,
+            unfilteredSlangMode = unfiltered
         )
 
         when (apiResult) {
@@ -151,19 +180,9 @@ class DialectConversionRepository(
             }
 
             is GeminiApiResult.Error -> {
-                // 3. Offline fallback to curated phrasebook when network is unavailable
-                if (action == SmartActionType.CONVERT_DIALECT &&
-                    (apiResult.type == AiErrorType.OFFLINE || apiResult.type == AiErrorType.TIMEOUT)
-                ) {
-                    val offlineMatch = OfflinePhrasebook.lookup(cleanSource, dialect)
-                    if (offlineMatch != null) {
-                        return@withContext ConversionResult.Success(
-                            text = offlineMatch,
-                            source = ResultSource.OFFLINE_PHRASEBOOK,
-                            latencyMs = 0L,
-                            approxTokens = 0
-                        )
-                    }
+                // In AUTO mode, ANY failure (safety block, offline, timeout, quota, HTTP error) silently falls back locally
+                if (mode == ConversionMode.AUTO && action == SmartActionType.CONVERT_DIALECT) {
+                    return@withContext runLocalEngine(cleanSource, dialect, unfiltered, customRules, usedApiFallback = true)
                 }
                 ConversionResult.Error(
                     type = apiResult.type,
@@ -172,6 +191,33 @@ class DialectConversionRepository(
                 )
             }
         }
+    }
+
+    private fun runLocalEngine(
+        cleanSource: String,
+        dialect: ArabicDialect,
+        unfiltered: Boolean,
+        customRules: List<CustomLexiconRule>,
+        usedApiFallback: Boolean
+    ): ConversionResult.Success {
+        val localOut = localDialectEngine.convert(
+            sourceText = cleanSource,
+            targetDialect = dialect,
+            unfilteredSlangMode = unfiltered,
+            customRules = customRules
+        )
+        val finalText = if (localOut.replacementsCount > 0) {
+            localOut.text
+        } else {
+            OfflinePhrasebook.lookup(cleanSource, dialect) ?: localOut.text
+        }
+        return ConversionResult.Success(
+            text = finalText,
+            source = ResultSource.LOCAL_ENGINE,
+            latencyMs = 0L,
+            approxTokens = 0,
+            usedApiFallback = usedApiFallback
+        )
     }
 
     suspend fun saveFavorite(

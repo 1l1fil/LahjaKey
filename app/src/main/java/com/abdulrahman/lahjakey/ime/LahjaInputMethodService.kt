@@ -85,7 +85,8 @@ class LahjaInputMethodService :
             editorInfoProvider = { currentInputEditorInfo },
             onSwitchIme = { switchToNextOrShowPicker() },
             onRequestVoiceInput = { startVoiceRecognition() },
-            onOpenCompanionSettings = { openCompanionApp() }
+            onOpenCompanionSettings = { openCompanionApp() },
+            onDismissKeyboard = { requestHideSelf(0) }
         )
 
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

@@ -1,9 +1,15 @@
 package com.abdulrahman.lahjakey
 
+import com.abdulrahman.lahjakey.ai.GeminiApiClient
 import com.abdulrahman.lahjakey.ai.GeminiApiResult
 import com.abdulrahman.lahjakey.ai.GeminiResponseParser
 import com.abdulrahman.lahjakey.domain.model.AiErrorType
+import com.abdulrahman.lahjakey.domain.model.ThinkingLevel
+import com.abdulrahman.lahjakey.domain.prompt.PromptPayload
+import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.SocketTimeoutException
@@ -62,5 +68,52 @@ class GeminiResponseParserTest {
 
         val timeout = GeminiResponseParser.mapThrowable(SocketTimeoutException("timeout"))
         assertEquals(AiErrorType.TIMEOUT, timeout.type)
+    }
+
+    @Test
+    fun detectsSafetyBlocksAndModelRefusals() {
+        val promptBlock = """{"promptFeedback":{"blockReason":"SAFETY"}}"""
+        val r1 = GeminiResponseParser.parseGenerateContent(200, promptBlock, 90L)
+        assertEquals(AiErrorType.SAFETY_BLOCKED, (r1 as GeminiApiResult.Error).type)
+
+        val finishBlock = """{"candidates":[{"finishReason":"PROHIBITED_CONTENT","content":{"parts":[]}}]}"""
+        val r2 = GeminiResponseParser.parseGenerateContent(200, finishBlock, 90L)
+        assertEquals(AiErrorType.SAFETY_BLOCKED, (r2 as GeminiApiResult.Error).type)
+
+        val refusalEn = """{"candidates":[{"content":{"parts":[{"text":"I cannot translate this explicit text."}]}}]}"""
+        val r3 = GeminiResponseParser.parseGenerateContent(200, refusalEn, 90L)
+        assertEquals(AiErrorType.SAFETY_BLOCKED, (r3 as GeminiApiResult.Error).type)
+
+        val refusalAr = """{"candidates":[{"content":{"parts":[{"text":"عذراً، لا يمكنني ترجمة هذا المحتوى غير اللائق."}]}}]}"""
+        val r4 = GeminiResponseParser.parseGenerateContent(200, refusalAr, 90L)
+        assertEquals(AiErrorType.SAFETY_BLOCKED, (r4 as GeminiApiResult.Error).type)
+    }
+
+    @Test
+    fun requestDtoIncludesBlockNoneSafetySettingsWhenUnfiltered() {
+        val payload = PromptPayload(systemInstruction = "sys", userPrompt = "usr")
+        val unfilteredReq = GeminiApiClient.buildRequestDto(
+            payload = payload,
+            modelId = "gemini-3.5-flash-lite",
+            thinkingLevel = ThinkingLevel.MINIMAL,
+            temperature = 0.4,
+            maxOutputTokens = 256,
+            includeBlockNoneSafety = true
+        )
+        assertNotNull(unfilteredReq.safetySettings)
+        assertEquals(4, unfilteredReq.safetySettings!!.size)
+        assertTrue(unfilteredReq.safetySettings!!.all { it.threshold == "BLOCK_NONE" })
+        val encoded = GeminiResponseParser.json.encodeToString(unfilteredReq)
+        assertTrue(encoded.contains("BLOCK_NONE"))
+
+        val filteredReq = GeminiApiClient.buildRequestDto(
+            payload = payload,
+            modelId = "gemini-3.5-flash-lite",
+            thinkingLevel = ThinkingLevel.MINIMAL,
+            temperature = 0.4,
+            maxOutputTokens = 256,
+            includeBlockNoneSafety = false
+        )
+        assertNull(filteredReq.safetySettings)
     }
 }

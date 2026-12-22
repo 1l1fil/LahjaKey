@@ -15,6 +15,8 @@ import com.abdulrahman.lahjakey.AppContainer
 import com.abdulrahman.lahjakey.data.local.ClipboardItemEntity
 import com.abdulrahman.lahjakey.data.local.TextShortcutEntity
 import com.abdulrahman.lahjakey.data.preferences.AppLanguage
+import com.abdulrahman.lahjakey.data.preferences.ConversionMode
+import com.abdulrahman.lahjakey.data.preferences.KeyboardThemeId
 import com.abdulrahman.lahjakey.data.preferences.OneHandedMode
 import com.abdulrahman.lahjakey.data.preferences.UserPreferences
 import com.abdulrahman.lahjakey.domain.model.ArabicDialect
@@ -33,6 +35,7 @@ import com.abdulrahman.lahjakey.ime.layout.ShiftState
 import com.abdulrahman.lahjakey.ime.layout.SmartEnterAction
 import com.abdulrahman.lahjakey.security.SensitiveFieldDetector
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,7 +52,8 @@ class ImeController(
     private val editorInfoProvider: () -> EditorInfo?,
     private val onSwitchIme: () -> Unit,
     private val onRequestVoiceInput: () -> Unit,
-    private val onOpenCompanionSettings: () -> Unit
+    private val onOpenCompanionSettings: () -> Unit,
+    private val onDismissKeyboard: () -> Unit = {}
 ) {
     private val _uiState = MutableStateFlow(ImeUiState())
     val uiState: StateFlow<ImeUiState> = _uiState.asStateFlow()
@@ -60,9 +64,15 @@ class ImeController(
 
     private val undoStack = UndoStack(maxSize = 20)
     private var lastWordDeleteSnapshot: TextSnapshot? = null
+    private var lastFailedOrFallbackContext: Triple<SmartActionType, ArabicDialect, ToneModifier>? = null
     private var activeAiJob: Job? = null
     private var repeatDeleteJob: Job? = null
+    private var emojiSearchJob: Job? = null
     private var lastShiftTapMs: Long = 0L
+
+    private val suggestionEngine by lazy {
+        LocalSuggestionEngine(container.localDialectEngine.vocabularyForSuggestions)
+    }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -87,13 +97,18 @@ class ImeController(
         scope.launch {
             container.database.textShortcutDao().observeAll().collect { items ->
                 _uiState.update { it.copy(shortcuts = items) }
-                updateShortcutSuggestion()
+                updateSuggestions()
             }
         }
         scope.launch {
             container.voiceResultBus.results.collect { spoken ->
                 commitVoiceText(spoken)
             }
+        }
+        // Load full Unicode 16.0 emoji dataset asynchronously off the main thread
+        scope.launch(Dispatchers.Default) {
+            val dataset = container.emojiRepository.getDataset()
+            _uiState.update { it.copy(emojiDataset = dataset) }
         }
     }
 
@@ -108,7 +123,8 @@ class ImeController(
                 overlayPanel = if (sensitive && it.overlayPanel in listOf(
                         KeyboardOverlayPanel.CLIPBOARD,
                         KeyboardOverlayPanel.DIALECT_PICKER,
-                        KeyboardOverlayPanel.TONE_PICKER
+                        KeyboardOverlayPanel.TONE_PICKER,
+                        KeyboardOverlayPanel.FEATURES_HUB
                     )
                 ) KeyboardOverlayPanel.NONE else it.overlayPanel,
                 preview = if (sensitive) null else it.preview,
@@ -120,7 +136,7 @@ class ImeController(
         if (sensitive) {
             cancelAiJob()
         } else {
-            updateShortcutSuggestion()
+            updateSuggestions()
         }
     }
 
@@ -206,6 +222,7 @@ class ImeController(
             KeyType.BACKSPACE -> handleBackspace()
             KeyType.ENTER -> handleEnter(forceNewline = false)
             KeyType.SHIFT -> handleShiftTap()
+            KeyType.EMOJI_TOGGLE -> toggleOverlay(KeyboardOverlayPanel.EMOJI)
             KeyType.SWITCH_SYMBOLS -> _uiState.update { it.copy(mode = KeyboardMode.SYMBOLS_1) }
             KeyType.SWITCH_SYMBOLS_PAGE_2 -> _uiState.update { it.copy(mode = KeyboardMode.SYMBOLS_2) }
             KeyType.SWITCH_LETTERS -> _uiState.update { it.copy(mode = it.lastLetterMode) }
@@ -213,19 +230,35 @@ class ImeController(
                 val next = if (it.mode == KeyboardMode.ARABIC_ALT) KeyboardMode.ARABIC else KeyboardMode.ARABIC_ALT
                 it.copy(mode = next, lastLetterMode = KeyboardMode.ARABIC)
             }
-            KeyType.LANGUAGE_SWITCH -> _uiState.update {
-                val next = if (it.lastLetterMode == KeyboardMode.ENGLISH) KeyboardMode.ARABIC else KeyboardMode.ENGLISH
-                it.copy(mode = next, lastLetterMode = next, shiftState = ShiftState.OFF)
-            }
+            KeyType.LANGUAGE_SWITCH -> switchLetterLanguage()
             KeyType.GLOBE_IME_SWITCH -> onSwitchIme()
         }
+    }
+
+    fun switchLetterLanguage(target: KeyboardMode? = null) {
+        performFeedback(isSpecial = true)
+        _uiState.update {
+            val next = target ?: if (it.lastLetterMode == KeyboardMode.ENGLISH) KeyboardMode.ARABIC else KeyboardMode.ENGLISH
+            it.copy(mode = next, lastLetterMode = next, shiftState = ShiftState.OFF)
+        }
+        updateSuggestions()
+    }
+
+    fun switchSystemIme() {
+        performFeedback(isSpecial = true)
+        onSwitchIme()
+    }
+
+    fun dismissKeyboard() {
+        performFeedback(isSpecial = true)
+        onDismissKeyboard()
     }
 
     fun commitTextDirect(text: String) {
         val ic = inputConnectionProvider() ?: return
         performFeedback()
         ic.commitText(text, 1)
-        updateShortcutSuggestion()
+        updateSuggestions()
     }
 
     fun commitVoiceText(text: String) {
@@ -235,7 +268,7 @@ class ImeController(
         val output = if (needsSpace) " $text" else text
         ic.commitText(output, 1)
         _uiState.update { it.copy(isVoiceListening = false) }
-        updateShortcutSuggestion()
+        updateSuggestions()
     }
 
     private fun commitChar(text: String) {
@@ -245,11 +278,7 @@ class ImeController(
         if (state.mode == KeyboardMode.ENGLISH && state.shiftState == ShiftState.SHIFTED) {
             _uiState.update { it.copy(shiftState = ShiftState.OFF) }
         }
-        if (text == " " || text in listOf(".", "،", "؟", "!")) {
-            _uiState.update { it.copy(shortcutSuggestion = null) }
-        } else {
-            updateShortcutSuggestion()
-        }
+        updateSuggestions()
     }
 
     private fun handleSpace() {
@@ -261,9 +290,28 @@ class ImeController(
             ic.commitText(suggestion.expansion + " ", 1)
             ic.endBatchEdit()
             _uiState.update { it.copy(shortcutSuggestion = null) }
+            updateSuggestions()
             return
         }
         ic.commitText(" ", 1)
+        updateSuggestions()
+    }
+
+    fun applyTypingSuggestion(word: String) {
+        val ic = inputConnectionProvider() ?: return
+        performFeedback()
+        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        val endsWithSpace = before.isEmpty() || before.last().isWhitespace()
+        ic.beginBatchEdit()
+        if (!endsWithSpace) {
+            val currentTokenLen = before.substringAfterLast(' ').substringAfterLast('\n').length
+            if (currentTokenLen > 0) {
+                ic.deleteSurroundingText(currentTokenLen, 0)
+            }
+        }
+        ic.commitText("$word ", 1)
+        ic.endBatchEdit()
+        updateSuggestions()
     }
 
     fun applyShortcutSuggestion() {
@@ -275,16 +323,23 @@ class ImeController(
         ic.commitText(suggestion.expansion + " ", 1)
         ic.endBatchEdit()
         _uiState.update { it.copy(shortcutSuggestion = null) }
+        updateSuggestions()
     }
 
-    private fun updateShortcutSuggestion() {
+    private fun updateSuggestions() {
         if (_uiState.value.isSensitiveField) return
         val ic = inputConnectionProvider() ?: return
         val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
         val rules = _uiState.value.shortcuts.map { ShortcutRule(it.trigger, it.expansion) }
-        val match = TextShortcutExpander.findMatchBeforeCursor(before, rules)
-        if (match != _uiState.value.shortcutSuggestion) {
-            _uiState.update { it.copy(shortcutSuggestion = match) }
+        val shortcutMatch = TextShortcutExpander.findMatchBeforeCursor(before, rules)
+        val isArabic = _uiState.value.lastLetterMode != KeyboardMode.ENGLISH
+        val extraWords = _uiState.value.shortcuts.map { it.trigger }
+        val suggestions = suggestionEngine.suggest(before, isArabic, extraWords)
+        _uiState.update {
+            it.copy(
+                shortcutSuggestion = shortcutMatch,
+                typingSuggestions = suggestions
+            )
         }
     }
 
@@ -310,7 +365,7 @@ class ImeController(
         } else {
             ic.deleteSurroundingText(1, 0)
         }
-        updateShortcutSuggestion()
+        updateSuggestions()
     }
 
     fun startRepeatDelete() {
@@ -387,6 +442,7 @@ class ImeController(
         val editorInfo = editorInfoProvider()
         if (forceNewline || _uiState.value.smartEnterAction == SmartEnterAction.NEWLINE) {
             ic.commitText("\n", 1)
+            updateSuggestions()
             return
         }
         val imeAction = editorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
@@ -407,9 +463,15 @@ class ImeController(
             val next = if (it.overlayPanel == panel) KeyboardOverlayPanel.NONE else panel
             it.copy(
                 overlayPanel = next,
-                emojiSearchQuery = if (next == KeyboardOverlayPanel.EMOJI) it.emojiSearchQuery else ""
+                emojiSearchQuery = if (next == KeyboardOverlayPanel.EMOJI) it.emojiSearchQuery else "",
+                emojiSearchResults = if (next == KeyboardOverlayPanel.EMOJI) it.emojiSearchResults else emptyList()
             )
         }
+    }
+
+    fun openOverlay(panel: KeyboardOverlayPanel) {
+        performFeedback()
+        _uiState.update { it.copy(overlayPanel = panel) }
     }
 
     fun closeOverlay() {
@@ -418,6 +480,16 @@ class ImeController(
 
     fun updateEmojiSearch(query: String) {
         _uiState.update { it.copy(emojiSearchQuery = query) }
+        emojiSearchJob?.cancel()
+        if (query.isBlank()) {
+            _uiState.update { it.copy(emojiSearchResults = emptyList()) }
+            return
+        }
+        emojiSearchJob = scope.launch {
+            delay(80L)
+            val results = container.emojiRepository.search(query)
+            _uiState.update { it.copy(emojiSearchResults = results) }
+        }
     }
 
     fun onEmojiSelected(emoji: String) {
@@ -446,9 +518,16 @@ class ImeController(
 
     fun toggleAutoDiacritics() {
         val next = !_preferences.value.autoDiacritics
-        scope.launch {
-            container.preferencesRepository.setAutoDiacritics(next)
+        scope.launch { container.preferencesRepository.setAutoDiacritics(next) }
+    }
+
+    fun cycleConversionMode() {
+        val next = when (_preferences.value.conversionMode) {
+            ConversionMode.AUTO -> ConversionMode.LOCAL_ONLY
+            ConversionMode.LOCAL_ONLY -> ConversionMode.API_ONLY
+            ConversionMode.API_ONLY -> ConversionMode.AUTO
         }
+        scope.launch { container.preferencesRepository.setConversionMode(next) }
     }
 
     fun cycleOneHandedMode() {
@@ -462,6 +541,19 @@ class ImeController(
 
     fun setOneHandedMode(mode: OneHandedMode) {
         scope.launch { container.preferencesRepository.setOneHandedMode(mode) }
+    }
+
+    fun adjustRowHeightDp(delta: Int) {
+        val target = (_preferences.value.keyRowHeightDp + delta)
+            .coerceIn(UserPreferences.MIN_ROW_HEIGHT_DP, UserPreferences.MAX_ROW_HEIGHT_DP)
+        scope.launch { container.preferencesRepository.setKeyRowHeightDp(target) }
+    }
+
+    fun setThemeId(themeId: KeyboardThemeId) {
+        scope.launch {
+            container.preferencesRepository.setDynamicColor(false)
+            container.preferencesRepository.setThemeId(themeId)
+        }
     }
 
     fun triggerVoiceInput() {
@@ -518,11 +610,23 @@ class ImeController(
         return !before.isNullOrBlank() || !after.isNullOrBlank()
     }
 
+    fun retryLastWithApi() {
+        val ctx = lastFailedOrFallbackContext ?: return
+        triggerAiAction(
+            action = ctx.first,
+            overrideDialect = ctx.second,
+            overrideTone = ctx.third,
+            bypassCache = true,
+            forceApiOnly = true
+        )
+    }
+
     fun triggerAiAction(
         action: SmartActionType,
         overrideDialect: ArabicDialect? = null,
         overrideTone: ToneModifier? = null,
-        bypassCache: Boolean = false
+        bypassCache: Boolean = false,
+        forceApiOnly: Boolean = false
     ) {
         if (_uiState.value.isSensitiveField) return
         val ic = inputConnectionProvider() ?: return
@@ -540,8 +644,9 @@ class ImeController(
         if (targetText.isBlank()) {
             _uiState.update {
                 it.copy(
+                    overlayPanel = KeyboardOverlayPanel.NONE,
                     statusBanner = ImeStatusBanner(
-                        message = if (isArabic) "اكتب نصاً أولاً لاستخدام الذكاء الاصطناعي" else "Type some text first to use AI",
+                        message = if (isArabic) "اكتب نصاً أولاً لاستخدام التحويل" else "Type some text first",
                         isError = false
                     )
                 )
@@ -549,6 +654,7 @@ class ImeController(
             return
         }
 
+        lastFailedOrFallbackContext = Triple(action, dialect, tone)
         cancelAiJob()
         _uiState.update {
             it.copy(
@@ -567,11 +673,17 @@ class ImeController(
                 tone = tone,
                 autoDiacritics = prefs.autoDiacritics,
                 bypassCache = bypassCache,
-                allowCaching = !_uiState.value.isSensitiveField
+                allowCaching = !_uiState.value.isSensitiveField,
+                forceApiOnly = forceApiOnly
             )
 
             when (result) {
                 is ConversionResult.Success -> {
+                    val badge = when (result.source) {
+                        ResultSource.API -> "AI"
+                        ResultSource.CACHE -> if (isArabic) "كاش" else "Cache"
+                        ResultSource.LOCAL_ENGINE, ResultSource.OFFLINE_PHRASEBOOK -> if (isArabic) "محلي" else "Local"
+                    }
                     if (prefs.showBeforeAfterPreview) {
                         _uiState.update {
                             it.copy(
@@ -585,7 +697,8 @@ class ImeController(
                                     source = result.source,
                                     latencyMs = result.latencyMs,
                                     isSelection = isSelection,
-                                    cursorBefore = before.length
+                                    cursorBefore = before.length,
+                                    usedApiFallback = result.usedApiFallback
                                 )
                             )
                         }
@@ -597,20 +710,16 @@ class ImeController(
                             beforeText = before,
                             afterText = after
                         )
-                        val sourceLabel = when (result.source) {
-                            ResultSource.CACHE -> if (isArabic) "محلي 0ms" else "Cache 0ms"
-                            ResultSource.OFFLINE_PHRASEBOOK -> if (isArabic) "قاموس محلي" else "Offline"
-                            ResultSource.API -> "${result.latencyMs}ms"
-                        }
                         _uiState.update {
                             it.copy(
                                 isAiLoading = false,
                                 preview = null,
                                 canUndoAi = undoStack.canUndo,
                                 statusBanner = ImeStatusBanner(
-                                    message = if (isArabic) "تم التحويل إلى ${dialect.arabicName} • $sourceLabel"
-                                    else "Converted to ${dialect.englishName} • $sourceLabel",
-                                    isError = false
+                                    message = if (isArabic) "${dialect.arabicName} • $badge" else "${dialect.englishName} • $badge",
+                                    isError = false,
+                                    showRetryApi = result.usedApiFallback,
+                                    badgeLabel = badge
                                 )
                             )
                         }
@@ -618,7 +727,6 @@ class ImeController(
                 }
 
                 is ConversionResult.Error -> {
-                    // Never wipe user text on error!
                     _uiState.update {
                         it.copy(
                             isAiLoading = false,
@@ -661,6 +769,7 @@ class ImeController(
         if (sourceMessage.isBlank()) {
             _uiState.update {
                 it.copy(
+                    overlayPanel = KeyboardOverlayPanel.NONE,
                     statusBanner = ImeStatusBanner(
                         message = if (isArabic) "انسخ الرسالة التي تريد الرد عليها أولاً" else "Copy the incoming message first",
                         isError = false

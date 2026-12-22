@@ -4,6 +4,7 @@ import com.abdulrahman.lahjakey.ai.model.GeminiContent
 import com.abdulrahman.lahjakey.ai.model.GeminiGenerateRequest
 import com.abdulrahman.lahjakey.ai.model.GeminiGenerationConfig
 import com.abdulrahman.lahjakey.ai.model.GeminiPart
+import com.abdulrahman.lahjakey.ai.model.GeminiSafetySetting
 import com.abdulrahman.lahjakey.ai.model.GeminiThinkingConfig
 import com.abdulrahman.lahjakey.domain.model.AiErrorType
 import com.abdulrahman.lahjakey.domain.model.ConnectionTestResult
@@ -34,16 +35,54 @@ class GeminiApiClient(
         private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
+        val blockNoneSafetySettings: List<GeminiSafetySetting> = listOf(
+            GeminiSafetySetting("HARM_CATEGORY_HARASSMENT", "BLOCK_NONE"),
+            GeminiSafetySetting("HARM_CATEGORY_HATE_SPEECH", "BLOCK_NONE"),
+            GeminiSafetySetting("HARM_CATEGORY_SEXUALLY_EXPLICIT", "BLOCK_NONE"),
+            GeminiSafetySetting("HARM_CATEGORY_DANGEROUS_CONTENT", "BLOCK_NONE")
+        )
+
         fun defaultHttpClient(): OkHttpClient {
             return OkHttpClient.Builder()
                 .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
                 .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .writeTimeout(8, TimeUnit.SECONDS)
-                .callTimeout(20, TimeUnit.SECONDS)
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .writeTimeout(6, TimeUnit.SECONDS)
+                .callTimeout(10, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .build()
+        }
+
+        fun buildRequestDto(
+            payload: PromptPayload,
+            modelId: String,
+            thinkingLevel: ThinkingLevel,
+            temperature: Double,
+            maxOutputTokens: Int,
+            includeBlockNoneSafety: Boolean
+        ): GeminiGenerateRequest {
+            val thinkingConfig = if (modelId.contains("helium", ignoreCase = true)) {
+                GeminiThinkingConfig(thinkingLevel = thinkingLevel.apiValue)
+            } else {
+                null
+            }
+            return GeminiGenerateRequest(
+                systemInstruction = GeminiContent(parts = listOf(GeminiPart(text = payload.systemInstruction))),
+                contents = listOf(
+                    GeminiContent(
+                        role = "user",
+                        parts = listOf(GeminiPart(text = payload.userPrompt))
+                    )
+                ),
+                generationConfig = GeminiGenerationConfig(
+                    temperature = temperature,
+                    maxOutputTokens = maxOutputTokens,
+                    responseMimeType = if (payload.expectJsonArray) "application/json" else null,
+                    thinkingConfig = thinkingConfig
+                ),
+                safetySettings = if (includeBlockNoneSafety) blockNoneSafetySettings else null
+            )
         }
     }
 
@@ -53,7 +92,8 @@ class GeminiApiClient(
         payload: PromptPayload,
         thinkingLevel: ThinkingLevel = ThinkingLevel.MINIMAL,
         temperature: Double = 0.45,
-        maxOutputTokens: Int = 512
+        maxOutputTokens: Int = 512,
+        unfilteredSlangMode: Boolean = true
     ): GeminiApiResult {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
@@ -65,33 +105,55 @@ class GeminiApiClient(
         }
 
         val resolvedModel = modelId.trim().ifBlank { ModelPreset.DEFAULT_MODEL_ID }
-        val thinkingConfig = if (resolvedModel.contains("helium", ignoreCase = true)) {
-            GeminiThinkingConfig(thinkingLevel = thinkingLevel.apiValue)
-        } else {
-            null
-        }
-
-        val requestDto = GeminiGenerateRequest(
-            systemInstruction = GeminiContent(parts = listOf(GeminiPart(text = payload.systemInstruction))),
-            contents = listOf(
-                GeminiContent(
-                    role = "user",
-                    parts = listOf(GeminiPart(text = payload.userPrompt))
-                )
-            ),
-            generationConfig = GeminiGenerationConfig(
-                temperature = temperature,
-                maxOutputTokens = maxOutputTokens,
-                responseMimeType = if (payload.expectJsonArray) "application/json" else null,
-                thinkingConfig = thinkingConfig
-            )
+        val firstAttempt = executeRequest(
+            cleanKey = cleanKey,
+            modelId = resolvedModel,
+            payload = payload,
+            thinkingLevel = thinkingLevel,
+            temperature = temperature,
+            maxOutputTokens = maxOutputTokens,
+            includeBlockNoneSafety = unfilteredSlangMode
         )
 
-        val requestJson = GeminiResponseParser.json.encodeToString(requestDto)
-        val url = "$BASE_URL/$resolvedModel:generateContent"
+        // If a custom/newer model endpoint rejects BLOCK_NONE safetySettings, retry once cleanly without them
+        if (unfilteredSlangMode &&
+            firstAttempt is GeminiApiResult.Error &&
+            GeminiResponseParser.isUnsupportedSafetyThresholdError(firstAttempt)
+        ) {
+            return executeRequest(
+                cleanKey = cleanKey,
+                modelId = resolvedModel,
+                payload = payload,
+                thinkingLevel = thinkingLevel,
+                temperature = temperature,
+                maxOutputTokens = maxOutputTokens,
+                includeBlockNoneSafety = false
+            )
+        }
 
+        return firstAttempt
+    }
+
+    private suspend fun executeRequest(
+        cleanKey: String,
+        modelId: String,
+        payload: PromptPayload,
+        thinkingLevel: ThinkingLevel,
+        temperature: Double,
+        maxOutputTokens: Int,
+        includeBlockNoneSafety: Boolean
+    ): GeminiApiResult {
+        val requestDto = buildRequestDto(
+            payload = payload,
+            modelId = modelId,
+            thinkingLevel = thinkingLevel,
+            temperature = temperature,
+            maxOutputTokens = maxOutputTokens,
+            includeBlockNoneSafety = includeBlockNoneSafety
+        )
+        val requestJson = GeminiResponseParser.json.encodeToString(requestDto)
         val request = Request.Builder()
-            .url(url)
+            .url("$BASE_URL/$modelId:generateContent")
             .addHeader("x-goog-api-key", cleanKey)
             .addHeader("Content-Type", "application/json")
             .post(requestJson.toRequestBody(JSON_MEDIA_TYPE))
@@ -125,7 +187,8 @@ class GeminiApiClient(
                 payload = probePayload,
                 thinkingLevel = thinkingLevel,
                 temperature = 0.0,
-                maxOutputTokens = 16
+                maxOutputTokens = 16,
+                unfilteredSlangMode = false
             )
         ) {
             is GeminiApiResult.Success -> ConnectionTestResult(

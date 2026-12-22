@@ -3,10 +3,17 @@ package com.abdulrahman.lahjakey.ai.model
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class GeminiSafetySetting(
+    val category: String,
+    val threshold: String
+)
+
+@Serializable
 data class GeminiGenerateRequest(
     val systemInstruction: GeminiContent? = null,
     val contents: List<GeminiContent>,
-    val generationConfig: GeminiGenerationConfig? = null
+    val generationConfig: GeminiGenerationConfig? = null,
+    val safetySettings: List<GeminiSafetySetting>? = null
 )
 
 @Serializable
@@ -35,8 +42,14 @@ data class GeminiThinkingConfig(
 )
 
 @Serializable
+data class GeminiPromptFeedback(
+    val blockReason: String? = null
+)
+
+@Serializable
 data class GeminiGenerateResponse(
     val candidates: List<GeminiCandidate> = emptyList(),
+    val promptFeedback: GeminiPromptFeedback? = null,
     val usageMetadata: GeminiUsageMetadata? = null,
     val error: GeminiErrorBody? = null
 )

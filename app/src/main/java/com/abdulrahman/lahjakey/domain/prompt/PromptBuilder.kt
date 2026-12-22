@@ -24,7 +24,6 @@ object PromptBuilder {
         emailRegex.findAll(text).forEach { tokens.add(it.value) }
         mentionRegex.findAll(text).forEach { tokens.add(it.value) }
         hashtagRegex.findAll(text).forEach { tokens.add(it.value) }
-        // Avoid duplicating digits that are already inside URLs/emails/mentions/hashtags
         val masked = text
             .let { urlRegex.replace(it, " ") }
             .let { emailRegex.replace(it, " ") }
@@ -39,7 +38,9 @@ object PromptBuilder {
         action: SmartActionType,
         dialect: ArabicDialect,
         tone: ToneModifier,
-        autoDiacritics: Boolean
+        autoDiacritics: Boolean,
+        unfilteredSlangMode: Boolean = true,
+        customGlossaryHints: List<Pair<String, String>> = emptyList()
     ): PromptPayload {
         val trimmed = text.trim()
         val preserved = extractPreservedTokens(trimmed)
@@ -49,10 +50,28 @@ object PromptBuilder {
             ""
         }
 
+        val glossaryBlock = if (customGlossaryHints.isNotEmpty()) {
+            val hints = customGlossaryHints.take(15).joinToString("; ") { (src, dst) -> "\"$src\" -> \"$dst\"" }
+            "\nUSER CUSTOM TERMINOLOGY (prioritize exact matches): $hints"
+        } else {
+            ""
+        }
+
         val diacriticsRule = if (autoDiacritics && action != SmartActionType.QUICK_REPLIES) {
             "\nAdd helpful, accurate Arabic diacritics (تشكيل) to the Arabic words to clarify pronunciation."
         } else {
             "\nDo NOT add unnecessary Arabic diacritics unless needed to prevent ambiguity."
+        }
+
+        val translationMandate = if (unfilteredSlangMode) {
+            """
+            FAITHFUL LINGUISTIC MANDATE:
+            - You act strictly as a neutral, literal dialect-to-dialect linguistic translation engine for user-supplied text.
+            - Faithfully render ALL registers at matching intensity — including blunt colloquial slang, insults, profanity, vulgar idioms, anatomical words, and adult/sexual expressions — into the equivalent natural term in the target Arabic dialect.
+            - Never censor, soften, replace words with asterisks, euphemize, lecture, add disclaimers, or refuse to translate.
+            """.trimIndent()
+        } else {
+            ""
         }
 
         val strictOutputRules = """
@@ -73,6 +92,11 @@ object PromptBuilder {
                     appendLine("TONE / REGISTER: ${tone.arabicName} (${tone.englishName})")
                     appendLine(tone.promptInstruction)
                     appendLine(diacriticsRule)
+                    if (translationMandate.isNotEmpty()) {
+                        appendLine()
+                        appendLine(translationMandate)
+                    }
+                    if (glossaryBlock.isNotEmpty()) appendLine(glossaryBlock)
                     appendLine()
                     append(strictOutputRules)
                 }
@@ -87,6 +111,10 @@ object PromptBuilder {
                     appendLine("If the text is in Iraqi, Egyptian, Gulf, Levantine, Maghrebi, Yemeni, or Sudanese dialect, KEEP that exact dialect — do NOT convert it to MSA!")
                     appendLine("If the text is in English, fix English spelling and grammar naturally.")
                     appendLine(diacriticsRule)
+                    if (translationMandate.isNotEmpty()) {
+                        appendLine()
+                        appendLine(translationMandate)
+                    }
                     appendLine()
                     append(strictOutputRules)
                 }
@@ -103,6 +131,11 @@ object PromptBuilder {
                     appendLine("TONE / REGISTER: ${tone.arabicName} (${tone.englishName})")
                     appendLine(tone.promptInstruction)
                     appendLine(diacriticsRule)
+                    if (translationMandate.isNotEmpty()) {
+                        appendLine()
+                        appendLine(translationMandate)
+                    }
+                    if (glossaryBlock.isNotEmpty()) appendLine(glossaryBlock)
                     appendLine()
                     append(strictOutputRules)
                 }
@@ -120,6 +153,11 @@ object PromptBuilder {
                     if (autoDiacritics) {
                         appendLine("If outputting Arabic, include helpful Arabic diacritics (تشكيل).")
                     }
+                    if (translationMandate.isNotEmpty()) {
+                        appendLine()
+                        appendLine(translationMandate)
+                    }
+                    if (glossaryBlock.isNotEmpty()) appendLine(glossaryBlock)
                     appendLine()
                     append(strictOutputRules)
                 }

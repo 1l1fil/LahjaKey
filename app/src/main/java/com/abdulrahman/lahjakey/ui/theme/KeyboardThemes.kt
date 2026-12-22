@@ -34,6 +34,30 @@ data class KeyboardPalette(
 
 object KeyboardPalettes {
 
+    val darkSlateGboard = KeyboardPalette(
+        id = KeyboardThemeId.DARK_SLATE_GBOARD,
+        isDark = true,
+        background = Color(0xFF1A1B1E),
+        toolbarBackground = Color(0xFF1A1B1E),
+        keySurface = Color(0xFF323438),
+        keyPressed = Color(0xFF45484E),
+        specialKeySurface = Color(0xFF3A3C41),
+        keyBorder = Color(0xFF2B2D31),
+        keyText = Color(0xFFF2F3F5),
+        keyHintText = Color(0xFFB4B8C0),
+        accent = Color(0xFFAFC6FF),
+        onAccent = Color(0xFF102448),
+        accentSoft = Color(0xFF28324A),
+        chipSurface = Color(0xFF282A2F),
+        chipSelected = Color(0xFFAFC6FF),
+        chipSelectedText = Color(0xFF102448),
+        danger = Color(0xFFFB7185),
+        dangerContainer = Color(0xFF3E1821),
+        success = Color(0xFF34D399),
+        popupSurface = Color(0xFF3A3C41),
+        divider = Color(0xFF42454B)
+    )
+
     val obsidianAmoled = KeyboardPalette(
         id = KeyboardThemeId.OBSIDIAN_AMOLED,
         isDark = true,
@@ -179,6 +203,7 @@ object KeyboardPalettes {
     )
 
     val all: List<KeyboardPalette> = listOf(
+        darkSlateGboard,
         obsidianAmoled,
         royalBlueStudio,
         cleanMistLight,
@@ -188,6 +213,7 @@ object KeyboardPalettes {
     )
 
     fun forId(id: KeyboardThemeId): KeyboardPalette = when (id) {
+        KeyboardThemeId.DARK_SLATE_GBOARD -> darkSlateGboard
         KeyboardThemeId.OBSIDIAN_AMOLED -> obsidianAmoled
         KeyboardThemeId.ROYAL_BLUE_STUDIO -> royalBlueStudio
         KeyboardThemeId.CLEAN_MIST_LIGHT -> cleanMistLight

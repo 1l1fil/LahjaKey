@@ -21,6 +21,10 @@
 -keepclassmembers @kotlinx.serialization.Serializable class com.abdulrahman.lahjakey.ai.model.** { *; }
 -keep @kotlinx.serialization.Serializable class com.abdulrahman.lahjakey.data.backup.** { *; }
 -keepclassmembers @kotlinx.serialization.Serializable class com.abdulrahman.lahjakey.data.backup.** { *; }
+-keep @kotlinx.serialization.Serializable class com.abdulrahman.lahjakey.ime.emoji.** { *; }
+-keepclassmembers @kotlinx.serialization.Serializable class com.abdulrahman.lahjakey.ime.emoji.** { *; }
+-keep @kotlinx.serialization.Serializable class com.abdulrahman.lahjakey.domain.offline.model.** { *; }
+-keepclassmembers @kotlinx.serialization.Serializable class com.abdulrahman.lahjakey.domain.offline.model.** { *; }
 -keepclassmembers class kotlinx.serialization.internal.** { *; }
 
 # Room database & generated implementations

@@ -30,12 +30,15 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abdulrahman.lahjakey.AppContainer
@@ -86,7 +89,7 @@ fun AppearanceScreen(
             style = MaterialTheme.typography.headlineSmall
         )
 
-        // Live mini-keyboard theme preview
+        // Live mini-keyboard theme preview (physical LTR matching actual keyboard)
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = palette.background),
@@ -94,57 +97,85 @@ fun AppearanceScreen(
                 .fillMaxWidth()
                 .border(0.8.dp, palette.keyBorder, RoundedCornerShape(16.dp))
         ) {
-            Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("عراقي", "فصحى", "مصري").forEachIndexed { idx, chip ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (idx == 0) palette.accent else palette.chipSurface)
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = chip,
-                                color = if (idx == 0) palette.onAccent else palette.keyText,
-                                fontSize = 11.sp,
-                                fontFamily = IbmPlexSansArabic
-                            )
+                    val previewKeys = listOf("ض" to "1", "ص" to "2", "ث" to "3", "ق" to "4", "ف" to "5", "غ" to "6", "ع" to "7", "ه" to "8", "خ" to "9", "ح" to "0", "ج" to null)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        previewKeys.forEach { (ch, hint) ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height((prefs.keyRowHeightDp * 0.72f).dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(palette.keySurface)
+                                    .then(
+                                        if (prefs.showKeyBorders) Modifier.border(0.6.dp, palette.keyBorder, RoundedCornerShape(7.dp))
+                                        else Modifier
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (hint != null) {
+                                    Text(
+                                        text = hint,
+                                        color = palette.keyHintText,
+                                        fontSize = 8.sp,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 1.dp, end = 2.dp)
+                                    )
+                                }
+                                Text(ch, color = palette.keyText, fontSize = 15.sp, fontFamily = IbmPlexSansArabic)
+                            }
                         }
                     }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه").forEach { key ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .height((36 * prefs.keyboardHeightScale).dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(palette.keySurface)
-                                .then(
-                                    if (prefs.showKeyBorders) Modifier.border(0.6.dp, palette.keyBorder, RoundedCornerShape(7.dp))
-                                    else Modifier
-                                ),
+                                .weight(1.4f)
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(palette.specialKeySurface),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(key, color = palette.keyText, fontSize = 15.sp, fontFamily = IbmPlexSansArabic)
+                            Text("؟123", color = palette.keyText, fontSize = 11.sp, fontFamily = IbmPlexSansArabic)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(4.6f)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(palette.keySurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("العربية", color = palette.keyText, fontSize = 12.sp, fontFamily = IbmPlexSansArabic)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1.8f)
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(palette.accent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("↵", color = palette.onAccent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
 
-        // 6 Curated Themes
+        // 7 Curated Themes (Dark Slate / Gboard Charcoal default first)
         Text(
-            text = if (ar) "السمات المصممة (6 سمات)" else "Curated Themes (6)",
+            text = if (ar) "السمات المصممة (7 سمات)" else "Curated Themes (7)",
             style = MaterialTheme.typography.titleSmall
         )
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -191,6 +222,9 @@ fun AppearanceScreen(
                             )
                         }
                     }
+                    if (pair.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -207,7 +241,8 @@ fun AppearanceScreen(
             onCheckedChange = { scope.launch { container.preferencesRepository.setShowKeyBorders(it) } }
         )
         SettingToggleRow(
-            title = if (ar) "صف الأرقام الدائم" else "Dedicated Numbers Row",
+            title = if (ar) "صف الأرقام الدائم فوق الحروف" else "Dedicated Numbers Row",
+            subtitle = if (ar) "الأرقام 1..0 متوفرة دائماً كتلميحات على الصف الأول" else "Digits 1..0 are always on Row 1 hints",
             checked = prefs.showNumbersRow,
             onCheckedChange = { scope.launch { container.preferencesRepository.setShowNumbersRow(it) } }
         )
@@ -216,6 +251,12 @@ fun AppearanceScreen(
             subtitle = if (ar) "اعتماد / بديل / تراجع قبل استبدال النص" else "Accept / Regenerate / Revert before commit",
             checked = prefs.showBeforeAfterPreview,
             onCheckedChange = { scope.launch { container.preferencesRepository.setShowBeforeAfterPreview(it) } }
+        )
+        SettingToggleRow(
+            title = if (ar) "إظهار شريط إغلاق وتبديل الكيبورد السفلي" else "Show Bottom Dismiss / Globe Strip",
+            subtitle = if (ar) "اختياري لتجنب تكرار أزرار شريط التنقل في أندرويد 16" else "Optional to avoid duplicating Android 16 nav bar icons",
+            checked = prefs.showBottomSystemStrip,
+            onCheckedChange = { scope.launch { container.preferencesRepository.setShowBottomSystemStrip(it) } }
         )
         SettingToggleRow(
             title = if (ar) "صوت نقر خفيف للمفاتيح" else "Subtle Key Click Sound",
@@ -228,36 +269,36 @@ fun AppearanceScreen(
             onCheckedChange = { scope.launch { container.preferencesRepository.setTabletSplitKeyboard(it) } }
         )
 
-        // Height preset + slider
+        // Height presets + fine row height slider (48dp-76dp)
         Text(
-            text = if (ar) "ارتفاع لوحة المفاتيح: ${(prefs.keyboardHeightScale * 100).toInt()}%" else "Keyboard Height: ${(prefs.keyboardHeightScale * 100).toInt()}%",
+            text = if (ar) "ارتفاع صف المفاتيح: ${prefs.keyRowHeightDp}dp" else "Key Row Height: ${prefs.keyRowHeightDp}dp",
             style = MaterialTheme.typography.titleSmall
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HeightPreset.entries.forEach { preset ->
                 FilterChip(
-                    selected = kotlin.math.abs(prefs.keyboardHeightScale - preset.scale) < 0.03f,
-                    onClick = { scope.launch { container.preferencesRepository.setKeyboardHeightScale(preset.scale) } },
-                    label = { Text(if (ar) preset.arabicName else preset.englishName) }
+                    selected = prefs.keyRowHeightDp == preset.rowHeightDp,
+                    onClick = { scope.launch { container.preferencesRepository.setKeyRowHeightDp(preset.rowHeightDp) } },
+                    label = { Text(if (ar) preset.arabicName else preset.englishName, maxLines = 1) }
                 )
             }
         }
         Slider(
-            value = prefs.keyboardHeightScale,
-            onValueChange = { scope.launch { container.preferencesRepository.setKeyboardHeightScale(it) } },
-            valueRange = 0.85f..1.25f
+            value = prefs.keyRowHeightDp.toFloat(),
+            onValueChange = { scope.launch { container.preferencesRepository.setKeyRowHeightDp(it.toInt()) } },
+            valueRange = UserPreferences.MIN_ROW_HEIGHT_DP.toFloat()..UserPreferences.MAX_ROW_HEIGHT_DP.toFloat()
         )
 
-        // Bottom gesture safe spacing
+        // Bottom gesture safe spacing (0dp-36dp)
         Text(
-            text = if (ar) "المسافة السفلية لشريط إيماءات أندرويد 16: ${prefs.bottomSafeSpacingDp}dp"
-            else "Bottom Gesture-Bar Safe Spacing: ${prefs.bottomSafeSpacingDp}dp",
+            text = if (ar) "رفع الكيبورد عن الحافة السفلية: ${prefs.bottomSafeSpacingDp}dp"
+            else "Bottom Lift Offset (Gesture Bar Safe Padding): ${prefs.bottomSafeSpacingDp}dp",
             style = MaterialTheme.typography.titleSmall
         )
         Slider(
             value = prefs.bottomSafeSpacingDp.toFloat(),
             onValueChange = { scope.launch { container.preferencesRepository.setBottomSafeSpacingDp(it.toInt()) } },
-            valueRange = 0f..32f
+            valueRange = 0f..36f
         )
 
         // Haptics
@@ -307,7 +348,7 @@ fun AppearanceScreen(
                     color = palette.accent
                 )
                 Text(
-                    text = "شلونك؟ شكو ماكو اليوم — أَبْجَدْ هَوَّزْ حُطِّي كَلَمُنْ • 1234567890 • پ چ گ ڤ",
+                    text = "شلونك؟ شكو ماكو اليوم — ض ص ث ق ف غ ع ه خ ح ج • پ چ گ ڤ",
                     style = MaterialTheme.typography.bodyLarge
                 )
             }

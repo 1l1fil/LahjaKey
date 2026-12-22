@@ -371,8 +371,9 @@ private fun ResultBubbleCard(
 ) {
     val palette = LocalKeyboardPalette.current
     val sourceLabel = when (result.source) {
-        ResultSource.API -> "${result.latencyMs}ms"
+        ResultSource.API -> "${result.latencyMs}ms • AI"
         ResultSource.CACHE -> if (isArabicUi) "كاش محلي 0ms" else "Cache 0ms"
+        ResultSource.LOCAL_ENGINE -> if (isArabicUi) "محلي 0ms" else "Local 0ms"
         ResultSource.OFFLINE_PHRASEBOOK -> if (isArabicUi) "قاموس أوفلاين" else "Offline Phrasebook"
     }
 

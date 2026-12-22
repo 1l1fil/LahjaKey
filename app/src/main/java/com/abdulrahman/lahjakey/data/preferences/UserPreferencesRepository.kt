@@ -5,7 +5,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -36,6 +35,10 @@ class UserPreferencesRepository(
         val PINNED_DIALECTS = stringPreferencesKey("pinned_dialects")
         val AUTO_DIACRITICS = booleanPreferencesKey("auto_diacritics")
         val SHOW_PREVIEW = booleanPreferencesKey("show_before_after_preview")
+        val CONVERSION_MODE = stringPreferencesKey("conversion_mode")
+        val UNFILTERED_SLANG = booleanPreferencesKey("unfiltered_slang_mode")
+        val SHOW_QUICK_DIALECT_BAR = booleanPreferencesKey("show_quick_dialect_bar")
+        val SHOW_BOTTOM_SYSTEM_STRIP = booleanPreferencesKey("show_bottom_system_strip")
         val MODEL_PRESET = stringPreferencesKey("model_preset")
         val CUSTOM_MODEL_ID = stringPreferencesKey("custom_model_id")
         val HELIUM_THINKING = stringPreferencesKey("helium_thinking_level")
@@ -43,7 +46,7 @@ class UserPreferencesRepository(
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val KEY_BORDERS = booleanPreferencesKey("key_borders")
         val NUMBERS_ROW = booleanPreferencesKey("numbers_row")
-        val HEIGHT_SCALE = floatPreferencesKey("height_scale")
+        val KEY_ROW_HEIGHT_DP = intPreferencesKey("key_row_height_dp")
         val BOTTOM_SAFE_DP = intPreferencesKey("bottom_safe_spacing_dp")
         val HAPTIC_MS = intPreferencesKey("haptic_strength_ms")
         val CLICK_SOUND = booleanPreferencesKey("key_click_sound")
@@ -75,7 +78,7 @@ class UserPreferencesRepository(
         val recentEmojis = if (recentRaw.isNullOrBlank()) {
             UserPreferences.defaultRecentEmojis
         } else {
-            recentRaw.split("\u001F").filter { it.isNotEmpty() }.take(32)
+            recentRaw.split("\u001F").filter { it.isNotEmpty() }.take(UserPreferences.MAX_RECENT_EMOJIS)
                 .ifEmpty { UserPreferences.defaultRecentEmojis }
         }
 
@@ -87,15 +90,20 @@ class UserPreferencesRepository(
             pinnedDialectIds = pinnedList,
             autoDiacritics = prefs[Keys.AUTO_DIACRITICS] ?: false,
             showBeforeAfterPreview = prefs[Keys.SHOW_PREVIEW] ?: true,
+            conversionMode = ConversionMode.fromId(prefs[Keys.CONVERSION_MODE] ?: ConversionMode.AUTO.id),
+            unfilteredSlangMode = prefs[Keys.UNFILTERED_SLANG] ?: true,
+            showQuickDialectBar = prefs[Keys.SHOW_QUICK_DIALECT_BAR] ?: false,
+            showBottomSystemStrip = prefs[Keys.SHOW_BOTTOM_SYSTEM_STRIP] ?: false,
             modelPresetId = prefs[Keys.MODEL_PRESET] ?: ModelPreset.GEMINI_3_5_FLASH_LITE.id,
             customModelId = prefs[Keys.CUSTOM_MODEL_ID].orEmpty(),
             heliumThinkingLevel = prefs[Keys.HELIUM_THINKING] ?: ThinkingLevel.MINIMAL.apiValue,
-            themeId = KeyboardThemeId.fromId(prefs[Keys.THEME_ID] ?: KeyboardThemeId.OBSIDIAN_AMOLED.id),
+            themeId = KeyboardThemeId.fromId(prefs[Keys.THEME_ID] ?: KeyboardThemeId.DARK_SLATE_GBOARD.id),
             useDynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
-            showKeyBorders = prefs[Keys.KEY_BORDERS] ?: true,
-            showNumbersRow = prefs[Keys.NUMBERS_ROW] ?: true,
-            keyboardHeightScale = (prefs[Keys.HEIGHT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.25f),
-            bottomSafeSpacingDp = (prefs[Keys.BOTTOM_SAFE_DP] ?: 8).coerceIn(0, 32),
+            showKeyBorders = prefs[Keys.KEY_BORDERS] ?: false,
+            showNumbersRow = prefs[Keys.NUMBERS_ROW] ?: false,
+            keyRowHeightDp = (prefs[Keys.KEY_ROW_HEIGHT_DP] ?: UserPreferences.DEFAULT_ROW_HEIGHT_DP)
+                .coerceIn(UserPreferences.MIN_ROW_HEIGHT_DP, UserPreferences.MAX_ROW_HEIGHT_DP),
+            bottomSafeSpacingDp = (prefs[Keys.BOTTOM_SAFE_DP] ?: 14).coerceIn(0, 36),
             hapticStrengthMs = (prefs[Keys.HAPTIC_MS] ?: 18).coerceIn(0, 50),
             keyClickSound = prefs[Keys.CLICK_SOUND] ?: false,
             oneHandedMode = OneHandedMode.fromId(prefs[Keys.ONE_HANDED] ?: OneHandedMode.OFF.id),
@@ -145,6 +153,10 @@ class UserPreferencesRepository(
     }
     suspend fun setAutoDiacritics(enabled: Boolean) = edit { it[Keys.AUTO_DIACRITICS] = enabled }
     suspend fun setShowBeforeAfterPreview(enabled: Boolean) = edit { it[Keys.SHOW_PREVIEW] = enabled }
+    suspend fun setConversionMode(mode: ConversionMode) = edit { it[Keys.CONVERSION_MODE] = mode.id }
+    suspend fun setUnfilteredSlangMode(enabled: Boolean) = edit { it[Keys.UNFILTERED_SLANG] = enabled }
+    suspend fun setShowQuickDialectBar(enabled: Boolean) = edit { it[Keys.SHOW_QUICK_DIALECT_BAR] = enabled }
+    suspend fun setShowBottomSystemStrip(enabled: Boolean) = edit { it[Keys.SHOW_BOTTOM_SYSTEM_STRIP] = enabled }
     suspend fun setModelConfig(preset: ModelPreset, customModelId: String, thinkingLevel: ThinkingLevel) = edit {
         it[Keys.MODEL_PRESET] = preset.id
         it[Keys.CUSTOM_MODEL_ID] = customModelId.trim()
@@ -154,8 +166,10 @@ class UserPreferencesRepository(
     suspend fun setDynamicColor(enabled: Boolean) = edit { it[Keys.DYNAMIC_COLOR] = enabled }
     suspend fun setShowKeyBorders(enabled: Boolean) = edit { it[Keys.KEY_BORDERS] = enabled }
     suspend fun setShowNumbersRow(enabled: Boolean) = edit { it[Keys.NUMBERS_ROW] = enabled }
-    suspend fun setKeyboardHeightScale(scale: Float) = edit { it[Keys.HEIGHT_SCALE] = scale.coerceIn(0.85f, 1.25f) }
-    suspend fun setBottomSafeSpacingDp(dp: Int) = edit { it[Keys.BOTTOM_SAFE_DP] = dp.coerceIn(0, 32) }
+    suspend fun setKeyRowHeightDp(dp: Int) = edit {
+        it[Keys.KEY_ROW_HEIGHT_DP] = dp.coerceIn(UserPreferences.MIN_ROW_HEIGHT_DP, UserPreferences.MAX_ROW_HEIGHT_DP)
+    }
+    suspend fun setBottomSafeSpacingDp(dp: Int) = edit { it[Keys.BOTTOM_SAFE_DP] = dp.coerceIn(0, 36) }
     suspend fun setHapticStrengthMs(ms: Int) = edit { it[Keys.HAPTIC_MS] = ms.coerceIn(0, 50) }
     suspend fun setKeyClickSound(enabled: Boolean) = edit { it[Keys.CLICK_SOUND] = enabled }
     suspend fun setOneHandedMode(mode: OneHandedMode) = edit { it[Keys.ONE_HANDED] = mode.id }
@@ -166,7 +180,7 @@ class UserPreferencesRepository(
             ?.split("\u001F")
             ?.filter { it.isNotEmpty() }
             ?: UserPreferences.defaultRecentEmojis
-        val updated = (listOf(emoji) + current.filterNot { it == emoji }).take(32)
+        val updated = (listOf(emoji) + current.filterNot { it == emoji }).take(UserPreferences.MAX_RECENT_EMOJIS)
         prefs[Keys.RECENT_EMOJIS] = updated.joinToString("\u001F")
     }
 

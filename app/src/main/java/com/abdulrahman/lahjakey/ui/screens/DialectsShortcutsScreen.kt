@@ -1,18 +1,19 @@
 package com.abdulrahman.lahjakey.ui.screens
 
+import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,9 +51,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.abdulrahman.lahjakey.AppContainer
+import com.abdulrahman.lahjakey.data.local.CustomLexiconEntity
 import com.abdulrahman.lahjakey.data.local.TextShortcutEntity
 import com.abdulrahman.lahjakey.data.preferences.UserPreferences
 import com.abdulrahman.lahjakey.domain.model.ArabicDialect
@@ -67,27 +73,43 @@ fun DialectsShortcutsScreen(
     val scope = rememberCoroutineScope()
     val strings = LocalAppStrings.current
     val palette = LocalKeyboardPalette.current
+    val clipboard = LocalClipboard.current
     val ar = strings.isArabic
 
     var selectedTab by remember { mutableIntStateOf(0) }
     val shortcuts by container.database.textShortcutDao().observeAll().collectAsState(initial = emptyList())
     val favorites by container.database.conversionCacheDao().observeFavorites().collectAsState(initial = emptyList())
     val cacheCount by container.database.conversionCacheDao().observeCount().collectAsState(initial = 0)
+    val customLexicon by container.database.customLexiconDao().observeAll().collectAsState(initial = emptyList())
 
     var showShortcutDialog by remember { mutableStateOf(false) }
     var editingTrigger by remember { mutableStateOf("") }
     var editingExpansion by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<Long?>(null) }
 
+    // Custom Lexicon Editor state
+    var lexiconSearch by remember { mutableStateOf("") }
+    var showLexDialog by remember { mutableStateOf(false) }
+    var lexEditId by remember { mutableStateOf<Long?>(null) }
+    var lexSource by remember { mutableStateOf("") }
+    var lexReplacement by remember { mutableStateOf("") }
+    var lexTargetDialect by remember { mutableStateOf(ArabicDialect.IRAQI.id) }
+    var lexIsAdult by remember { mutableStateOf(false) }
+    var showLexExport by remember { mutableStateOf(false) }
+    var lexExportJson by remember { mutableStateOf("") }
+    var showLexImport by remember { mutableStateOf(false) }
+    var lexImportJson by remember { mutableStateOf("") }
+    var lexStatus by remember { mutableStateOf<String?>(null) }
+
     val tabs = if (ar) {
-        listOf("اللهجات (15)", "الاختصارات", "المفضلة", "الأوفلاين")
+        listOf("اللهجات", "القاموس", "الاختصارات", "المفضلة", "الأوفلاين")
     } else {
-        listOf("Dialects (15)", "Shortcuts", "Favorites", "Offline")
+        listOf("Dialects", "Lexicon", "Shortcuts", "Favorites", "Offline")
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
-            text = if (ar) "اللهجات والاختصارات والمحفوظات" else "Dialects, Shortcuts & Cache",
+            text = if (ar) "اللهجات والقاموس والاختصارات" else "Dialects, Lexicon & Shortcuts",
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
         )
@@ -97,7 +119,7 @@ fun DialectsShortcutsScreen(
                 Tab(
                     selected = selectedTab == idx,
                     onClick = { selectedTab = idx },
-                    text = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                    text = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
                 )
             }
         }
@@ -112,7 +134,7 @@ fun DialectsShortcutsScreen(
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                    contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(orderedDialects, key = { it.id }) { dialect ->
@@ -187,9 +209,138 @@ fun DialectsShortcutsScreen(
             }
 
             1 -> {
+                // Custom User Lexicon Manager (supports bulk JSON import/export & slang/adult flag)
+                val filtered = remember(customLexicon, lexiconSearch) {
+                    val q = lexiconSearch.trim().lowercase()
+                    if (q.isEmpty()) customLexicon else customLexicon.filter {
+                        it.sourceText.lowercase().contains(q) ||
+                            it.replacement.lowercase().contains(q) ||
+                            it.targetDialect.lowercase().contains(q)
+                    }
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item(key = "lex_header") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = if (ar) "تعمل إضافاتك بأعلى أولوية في المحرك المحلي وكإرشادات لـ Gemini. (${container.localDialectEngine.totalEntriesCount} مدخلاً مدمجاً)"
+                                else "Overrides apply with highest priority locally and as Gemini hints (${container.localDialectEngine.totalEntriesCount} built-in entries).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = lexiconSearch,
+                                onValueChange = { lexiconSearch = it },
+                                label = { Text(if (ar) "بحث في القاموس المخصص" else "Search custom lexicon") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Button(
+                                    onClick = {
+                                        lexEditId = null
+                                        lexSource = ""
+                                        lexReplacement = ""
+                                        lexTargetDialect = prefs.selectedDialectId
+                                        lexIsAdult = false
+                                        showLexDialog = true
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                                    Text(if (ar) "إضافة" else "Add")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            lexExportJson = container.backupManager.exportCustomLexiconJson()
+                                            showLexExport = true
+                                        }
+                                    }
+                                ) {
+                                    Text(if (ar) "تصدير" else "Export")
+                                }
+                                OutlinedButton(onClick = { showLexImport = true }) {
+                                    Text(if (ar) "استيراد" else "Import")
+                                }
+                            }
+                            lexStatus?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = palette.success)
+                            }
+                        }
+                    }
+
+                    if (filtered.isEmpty()) {
+                        item(key = "lex_empty") {
+                            Text(
+                                text = if (ar) "لا توجد كلمات مخصصة بعد. أضف كلماتك أو استورد ملف JSON."
+                                else "No custom word mappings yet. Add words or import JSON.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        }
+                    }
+
+                    items(filtered, key = { "lex_${it.id}" }) { item ->
+                        val dName = if (item.targetDialect == "*") {
+                            if (ar) "كل اللهجات" else "All dialects"
+                        } else {
+                            val d = ArabicDialect.fromId(item.targetDialect)
+                            if (ar) d.arabicName else d.englishName
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(0.6.dp, palette.keyBorder, RoundedCornerShape(12.dp))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${item.sourceText} → ${item.replacement}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "$dName${if (item.isAdultOrSlang) if (ar) " • عامية/حر" else " • slang/adult" else ""}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(onClick = {
+                                    lexEditId = item.id
+                                    lexSource = item.sourceText
+                                    lexReplacement = item.replacement
+                                    lexTargetDialect = item.targetDialect
+                                    lexIsAdult = item.isAdultOrSlang
+                                    showLexDialog = true
+                                }) {
+                                    Text(if (ar) "تعديل" else "Edit")
+                                }
+                                IconButton(onClick = {
+                                    scope.launch { container.database.customLexiconDao().deleteById(item.id) }
+                                }) {
+                                    Icon(Icons.Rounded.Delete, "Delete", tint = palette.danger, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            2 -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     item(key = "add_btn") {
@@ -258,10 +409,10 @@ fun DialectsShortcutsScreen(
                 }
             }
 
-            2 -> {
+            3 -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                    contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (favorites.isEmpty()) {
@@ -320,10 +471,10 @@ fun DialectsShortcutsScreen(
                 }
             }
 
-            3 -> {
+            4 -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                    contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item(key = "cache_info") {
@@ -340,8 +491,8 @@ fun DialectsShortcutsScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = if (ar) "تعمل التحويلات المكررة بسرعة 0ms بدون استهلاك حصة API."
-                                    else "Repeat conversions resolve locally in 0ms with zero API quota usage.",
+                                    text = if (ar) "إجمالي مدخلات المحرك المحلي: ${container.localDialectEngine.totalEntriesCount} مفهوم وعبارة عبر 15 لهجة."
+                                    else "Total bundled local engine entries: ${container.localDialectEngine.totalEntriesCount} across 15 dialects.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -357,13 +508,6 @@ fun DialectsShortcutsScreen(
                             }
                         }
                     }
-                    item(key = "phrasebook_header") {
-                        Text(
-                            text = if (ar) "القاموس المحلي بدون إنترنت (${OfflinePhrasebook.entries.size} عبارة)"
-                            else "Offline Phrasebook (${OfflinePhrasebook.entries.size} phrases)",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                    }
                     items(OfflinePhrasebook.entries, key = { it.id }) { entry ->
                         Column(
                             modifier = Modifier
@@ -377,11 +521,6 @@ fun DialectsShortcutsScreen(
                             HorizontalDivider(color = palette.divider)
                             Text(
                                 text = "🇮🇶 ${entry.translations[ArabicDialect.IRAQI]}  |  🇪🇬 ${entry.translations[ArabicDialect.EGYPTIAN]}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "🇸🇦 ${entry.translations[ArabicDialect.SAUDI]}  |  🇲🇦 ${entry.translations[ArabicDialect.MOROCCAN_DARIJA]}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -415,29 +554,156 @@ fun DialectsShortcutsScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        if (editingTrigger.isNotBlank() && editingExpansion.isNotBlank()) {
-                            scope.launch {
-                                container.database.textShortcutDao().upsert(
-                                    TextShortcutEntity(
-                                        id = editingId ?: 0L,
-                                        trigger = editingTrigger.trim(),
-                                        expansion = editingExpansion.trim()
-                                    )
+                Button(onClick = {
+                    if (editingTrigger.isNotBlank() && editingExpansion.isNotBlank()) {
+                        scope.launch {
+                            container.database.textShortcutDao().upsert(
+                                TextShortcutEntity(
+                                    id = editingId ?: 0L,
+                                    trigger = editingTrigger.trim(),
+                                    expansion = editingExpansion.trim()
                                 )
-                            }
-                            showShortcutDialog = false
+                            )
                         }
+                        showShortcutDialog = false
                     }
-                ) {
-                    Text(if (ar) "حفظ" else "Save")
-                }
+                }) { Text(if (ar) "حفظ" else "Save") }
             },
             dismissButton = {
-                TextButton(onClick = { showShortcutDialog = false }) {
-                    Text(if (ar) "إلغاء" else "Cancel")
+                TextButton(onClick = { showShortcutDialog = false }) { Text(if (ar) "إلغاء" else "Cancel") }
+            }
+        )
+    }
+
+    if (showLexDialog) {
+        AlertDialog(
+            onDismissRequest = { showLexDialog = false },
+            title = { Text(if (ar) "إضافة/تعديل كلمة بالقاموس المخصص" else "Custom Lexicon Mapping") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = lexSource,
+                        onValueChange = { lexSource = it },
+                        label = { Text(if (ar) "الكلمة أو العبارة الأصلية" else "Source word / phrase") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = lexReplacement,
+                        onValueChange = { lexReplacement = it },
+                        label = { Text(if (ar) "المقابل في اللهجة المستهدفة" else "Target dialect replacement") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(if (ar) "اللهجة المستهدفة:" else "Target Dialect:", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item(key = "all_d") {
+                            FilterChip(
+                                selected = lexTargetDialect == "*",
+                                onClick = { lexTargetDialect = "*" },
+                                label = { Text(if (ar) "الكل (*)" else "All (*)") }
+                            )
+                        }
+                        items(ArabicDialect.entries, key = { "ld_${it.id}" }) { d ->
+                            FilterChip(
+                                selected = lexTargetDialect == d.id,
+                                onClick = { lexTargetDialect = d.id },
+                                label = { Text(if (ar) d.arabicName else d.englishName) }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(if (ar) "مصنفة عامية/ألفاظ حرة" else "Mark as slang / adult", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = lexIsAdult, onCheckedChange = { lexIsAdult = it })
+                    }
                 }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (lexSource.isNotBlank() && lexReplacement.isNotBlank()) {
+                        scope.launch {
+                            container.database.customLexiconDao().upsert(
+                                CustomLexiconEntity(
+                                    id = lexEditId ?: 0L,
+                                    sourceText = lexSource.trim(),
+                                    targetDialect = lexTargetDialect,
+                                    replacement = lexReplacement.trim(),
+                                    category = if (lexIsAdult) "slang_adult" else "custom",
+                                    isAdultOrSlang = lexIsAdult,
+                                    updatedAtMs = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                        showLexDialog = false
+                    }
+                }) { Text(if (ar) "حفظ" else "Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLexDialog = false }) { Text(if (ar) "إلغاء" else "Cancel") }
+            }
+        )
+    }
+
+    if (showLexExport) {
+        AlertDialog(
+            onDismissRequest = { showLexExport = false },
+            title = { Text(if (ar) "تصدير القاموس المخصص JSON" else "Export Custom Lexicon JSON") },
+            text = {
+                OutlinedTextField(
+                    value = lexExportJson,
+                    onValueChange = {},
+                    readOnly = true,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("LahjaKey Lexicon", lexExportJson)))
+                    }
+                    lexStatus = if (ar) "تم نسخ القاموس للحافظة" else "Lexicon JSON copied"
+                    showLexExport = false
+                }) { Text(if (ar) "نسخ" else "Copy") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLexExport = false }) { Text(if (ar) "إغلاق" else "Close") }
+            }
+        )
+    }
+
+    if (showLexImport) {
+        AlertDialog(
+            onDismissRequest = { showLexImport = false },
+            title = { Text(if (ar) "استيراد قاموس مخصص JSON" else "Import Custom Lexicon JSON") },
+            text = {
+                OutlinedTextField(
+                    value = lexImportJson,
+                    onValueChange = { lexImportJson = it },
+                    placeholder = { Text("{ \"schemaVersion\": 1, \"entries\": [...] }") },
+                    minLines = 5,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    scope.launch {
+                        val res = container.backupManager.importCustomLexiconJson(lexImportJson)
+                        lexStatus = res.fold(
+                            onSuccess = { cnt -> if (ar) "تم استيراد $cnt مدخل للقاموس" else "Imported $cnt lexicon entries" },
+                            onFailure = { if (ar) "صيغة JSON غير صالحة" else "Invalid JSON format" }
+                        )
+                        showLexImport = false
+                    }
+                }) { Text(if (ar) "استيراد" else "Import") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLexImport = false }) { Text(if (ar) "إلغاء" else "Cancel") }
             }
         )
     }

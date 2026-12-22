@@ -115,3 +115,28 @@ interface TextShortcutDao {
     @Query("SELECT COUNT(*) FROM text_shortcuts")
     suspend fun count(): Int
 }
+
+@Dao
+interface CustomLexiconDao {
+
+    @Query("SELECT * FROM custom_lexicon ORDER BY priority DESC, updatedAtMs DESC")
+    fun observeAll(): Flow<List<CustomLexiconEntity>>
+
+    @Query("SELECT * FROM custom_lexicon ORDER BY priority DESC, updatedAtMs DESC")
+    suspend fun getAll(): List<CustomLexiconEntity>
+
+    @Query("SELECT * FROM custom_lexicon WHERE targetDialect = :dialectId OR targetDialect = '*' ORDER BY priority DESC")
+    suspend fun getForDialect(dialectId: String): List<CustomLexiconEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: CustomLexiconEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<CustomLexiconEntity>)
+
+    @Query("DELETE FROM custom_lexicon WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM custom_lexicon")
+    suspend fun deleteAll()
+}

@@ -8,12 +8,16 @@ import com.abdulrahman.lahjakey.domain.model.ResultSource
 import com.abdulrahman.lahjakey.domain.model.SmartActionType
 import com.abdulrahman.lahjakey.domain.model.ToneModifier
 import com.abdulrahman.lahjakey.domain.util.ShortcutMatch
+import com.abdulrahman.lahjakey.ime.emoji.EmojiDataset
+import com.abdulrahman.lahjakey.ime.emoji.EmojiItem
 import com.abdulrahman.lahjakey.ime.layout.KeyboardMode
 import com.abdulrahman.lahjakey.ime.layout.ShiftState
 import com.abdulrahman.lahjakey.ime.layout.SmartEnterAction
 
 enum class KeyboardOverlayPanel {
     NONE,
+    FEATURES_HUB,
+    QUICK_THEME_HEIGHT,
     EMOJI,
     CLIPBOARD,
     SHORTCUTS,
@@ -31,14 +35,17 @@ data class BeforeAfterPreview(
     val source: ResultSource,
     val latencyMs: Long,
     val isSelection: Boolean,
-    val cursorBefore: Int
+    val cursorBefore: Int,
+    val usedApiFallback: Boolean = false
 )
 
 @Immutable
 data class ImeStatusBanner(
     val message: String,
     val isError: Boolean = false,
-    val showUndoWordDelete: Boolean = false
+    val showUndoWordDelete: Boolean = false,
+    val showRetryApi: Boolean = false,
+    val badgeLabel: String? = null
 )
 
 @Immutable
@@ -55,9 +62,12 @@ data class ImeUiState(
     val quickReplies: List<String> = emptyList(),
     val canUndoAi: Boolean = false,
     val shortcutSuggestion: ShortcutMatch? = null,
+    val typingSuggestions: List<String> = listOf("السلام", "شلونك", "مرحباً"),
     val clipboardItems: List<ClipboardItemEntity> = emptyList(),
     val shortcuts: List<TextShortcutEntity> = emptyList(),
+    val emojiDataset: EmojiDataset = EmojiDataset(version = "loading", categories = emptyList()),
+    val emojiSearchQuery: String = "",
+    val emojiSearchResults: List<EmojiItem> = emptyList(),
     val isVoiceListening: Boolean = false,
-    val canSwitchIme: Boolean = true,
-    val emojiSearchQuery: String = ""
+    val canSwitchIme: Boolean = true
 )

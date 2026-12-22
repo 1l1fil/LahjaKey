@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -36,6 +38,7 @@ import com.abdulrahman.lahjakey.data.preferences.AppLanguage
 import com.abdulrahman.lahjakey.data.preferences.OneHandedMode
 import com.abdulrahman.lahjakey.ime.ImeController
 import com.abdulrahman.lahjakey.ime.KeyboardOverlayPanel
+import com.abdulrahman.lahjakey.ui.theme.KeyboardPalette
 import com.abdulrahman.lahjakey.ui.theme.rememberKeyboardPalette
 
 @Composable
@@ -47,7 +50,10 @@ fun KeyboardRoot(controller: ImeController) {
     val config = LocalConfiguration.current
     val isTabletWidth = config.screenWidthDp >= 600
     val isSplitTablet = isTabletWidth && prefs.tabletSplitKeyboard && prefs.oneHandedMode == OneHandedMode.OFF
-    val panelHeightDp = ((if (prefs.showNumbersRow) 232 else 194) * prefs.keyboardHeightScale).toInt()
+
+    // Lock overlay panel height to exact keyboard grid height so host apps NEVER jump
+    val numbersRowExtra = if (prefs.showNumbersRow) (prefs.keyRowHeightDp * 0.72f).toInt().coerceIn(38, 52) else 0
+    val exactGridHeightDp = (prefs.keyRowHeightDp * 4) + numbersRowExtra + 4
 
     val direction = if (isArabicUi) LayoutDirection.Rtl else LayoutDirection.Ltr
 
@@ -64,53 +70,69 @@ fun KeyboardRoot(controller: ImeController) {
                 prefs = prefs,
                 isArabicUi = isArabicUi,
                 palette = palette,
-                onToggleOverlay = controller::toggleOverlay,
+                onToggleFeaturesHub = { controller.toggleOverlay(KeyboardOverlayPanel.FEATURES_HUB) },
                 onSelectDialect = { controller.selectDialect(it, convertImmediately = true) },
-                onTriggerAction = { controller.triggerAiAction(it) },
-                onTriggerQuickReplies = controller::triggerQuickRepliesFromClipboard,
-                onToggleDiacritics = controller::toggleAutoDiacritics,
+                onApplyTypingSuggestion = controller::applyTypingSuggestion,
+                onApplyShortcutSuggestion = controller::applyShortcutSuggestion,
                 onUndoAi = controller::undoLastAiConversion,
                 onCancelAi = controller::cancelAiJob,
                 onAcceptPreview = controller::acceptPreview,
                 onRegeneratePreview = controller::regeneratePreview,
                 onRevertPreview = controller::revertPreview,
+                onRetryApi = controller::retryLastWithApi,
                 onInsertQuickReply = { reply ->
                     controller.commitTextDirect(reply)
                     controller.clearQuickReplies()
                 },
                 onClearQuickReplies = controller::clearQuickReplies,
-                onApplyShortcutSuggestion = controller::applyShortcutSuggestion,
                 onUndoWordDelete = controller::undoWordDelete,
                 onDismissStatus = controller::dismissStatusBanner,
-                onVoiceInput = controller::triggerVoiceInput,
-                onCycleOneHanded = controller::cycleOneHandedMode,
-                onOpenSettings = controller::openSettings
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(palette.divider)
+                onVoiceInput = controller::triggerVoiceInput
             )
 
             val mainKeyboardContent: @Composable (Modifier) -> Unit = { contentModifier ->
                 when (state.overlayPanel) {
-                    KeyboardOverlayPanel.EMOJI -> EmojiPickerPanel(
-                        recentEmojis = prefs.recentEmojis,
-                        searchQuery = state.emojiSearchQuery,
+                    KeyboardOverlayPanel.FEATURES_HUB -> FeaturesHubPanel(
+                        prefs = prefs,
                         isArabicUi = isArabicUi,
                         palette = palette,
-                        heightDp = panelHeightDp,
+                        heightDp = exactGridHeightDp,
+                        onOpenPanel = controller::openOverlay,
+                        onTriggerAction = { controller.triggerAiAction(it) },
+                        onTriggerQuickReplies = controller::triggerQuickRepliesFromClipboard,
+                        onToggleDiacritics = controller::toggleAutoDiacritics,
+                        onCycleConversionMode = controller::cycleConversionMode,
+                        onCycleOneHanded = controller::cycleOneHandedMode,
+                        onOpenSettings = controller::openSettings,
+                        onClose = controller::closeOverlay
+                    )
+                    KeyboardOverlayPanel.QUICK_THEME_HEIGHT -> QuickThemeHeightPanel(
+                        prefs = prefs,
+                        isArabicUi = isArabicUi,
+                        palette = palette,
+                        heightDp = exactGridHeightDp,
+                        onSelectTheme = controller::setThemeId,
+                        onAdjustHeight = controller::adjustRowHeightDp,
+                        onClose = controller::closeOverlay
+                    )
+                    KeyboardOverlayPanel.EMOJI -> EmojiPickerPanel(
+                        dataset = state.emojiDataset,
+                        recentEmojis = prefs.recentEmojis,
+                        searchQuery = state.emojiSearchQuery,
+                        searchResults = state.emojiSearchResults,
+                        isArabicUi = isArabicUi,
+                        palette = palette,
+                        heightDp = exactGridHeightDp,
                         onSearchChange = controller::updateEmojiSearch,
                         onSelectEmoji = controller::onEmojiSelected,
+                        onBackspace = controller::handleBackspace,
                         onClose = controller::closeOverlay
                     )
                     KeyboardOverlayPanel.CLIPBOARD -> ClipboardPanel(
                         items = state.clipboardItems,
                         isArabicUi = isArabicUi,
                         palette = palette,
-                        heightDp = panelHeightDp,
+                        heightDp = exactGridHeightDp,
                         onPaste = {
                             controller.commitTextDirect(it)
                             controller.closeOverlay()
@@ -124,23 +146,25 @@ fun KeyboardRoot(controller: ImeController) {
                         shortcuts = state.shortcuts,
                         isArabicUi = isArabicUi,
                         palette = palette,
-                        heightDp = panelHeightDp,
+                        heightDp = exactGridHeightDp,
                         onInsert = controller::insertShortcut,
                         onClose = controller::closeOverlay
                     )
                     KeyboardOverlayPanel.DIALECT_PICKER -> DialectPickerPanel(
                         selectedDialectId = prefs.selectedDialectId,
+                        selectedToneId = prefs.selectedToneId,
                         isArabicUi = isArabicUi,
                         palette = palette,
-                        heightDp = panelHeightDp,
+                        heightDp = exactGridHeightDp,
                         onSelect = { controller.selectDialect(it, convertImmediately = true) },
+                        onSelectTone = { controller.openOverlay(KeyboardOverlayPanel.TONE_PICKER) },
                         onClose = controller::closeOverlay
                     )
                     KeyboardOverlayPanel.TONE_PICKER -> TonePickerPanel(
                         selectedToneId = prefs.selectedToneId,
                         isArabicUi = isArabicUi,
                         palette = palette,
-                        heightDp = panelHeightDp,
+                        heightDp = exactGridHeightDp,
                         onSelect = controller::selectTone,
                         onClose = controller::closeOverlay
                     )
@@ -150,7 +174,7 @@ fun KeyboardRoot(controller: ImeController) {
                         showNumbersRow = prefs.showNumbersRow,
                         showKeyBorders = prefs.showKeyBorders,
                         smartEnterAction = state.smartEnterAction,
-                        heightScale = prefs.keyboardHeightScale,
+                        rowHeightDp = prefs.keyRowHeightDp,
                         isSplitTablet = isSplitTablet,
                         isArabicAppUi = isArabicUi,
                         palette = palette,
@@ -161,6 +185,8 @@ fun KeyboardRoot(controller: ImeController) {
                         onBackspaceHoldEnd = controller::stopRepeatDelete,
                         onBackspaceWordDelete = controller::deletePreviousWordWithUndo,
                         onEnterLongPressNewline = { controller.handleEnter(forceNewline = true) },
+                        onSwitchLanguageDirect = { controller.switchLetterLanguage(it) },
+                        onSwitchSystemIme = controller::switchSystemIme,
                         modifier = contentModifier
                     )
                 }
@@ -169,7 +195,6 @@ fun KeyboardRoot(controller: ImeController) {
             if (prefs.oneHandedMode == OneHandedMode.OFF) {
                 mainKeyboardContent(Modifier.fillMaxWidth())
             } else {
-                // Keep one-handed docking physical left/right regardless of RTL app language
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -199,6 +224,37 @@ fun KeyboardRoot(controller: ImeController) {
                     }
                 }
             }
+
+            // Optional bottom dismiss / globe strip (OFF by default to avoid duplicating Android 15/16 nav bar buttons)
+            if (prefs.showBottomSystemStrip) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                            .padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Hide keyboard",
+                            tint = palette.keyHintText,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clickable(onClick = controller::dismissKeyboard)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = "Switch keyboard",
+                            tint = palette.keyHintText,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clickable(onClick = controller::switchSystemIme)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -206,7 +262,7 @@ fun KeyboardRoot(controller: ImeController) {
 @Composable
 private fun OneHandedRail(
     isDockedRight: Boolean,
-    palette: com.abdulrahman.lahjakey.ui.theme.KeyboardPalette,
+    palette: KeyboardPalette,
     onExpand: () -> Unit,
     onFlip: () -> Unit
 ) {

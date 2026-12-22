@@ -64,6 +64,7 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/LahjaKey.apk
           ls -lh dist/LahjaKey.apk
+          unzip -l dist/LahjaKey.apk | grep "assets/"
 
       - name: Upload LahjaKey.apk artifact
         uses: actions/upload-artifact@v4

@@ -50,3 +50,22 @@ data class TextShortcutEntity(
     val label: String = "",
     val createdAtMs: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "custom_lexicon",
+    indices = [
+        Index(value = ["targetDialect"]),
+        Index(value = ["sourceText", "targetDialect"], unique = true)
+    ]
+)
+data class CustomLexiconEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val conceptKey: String = "",
+    val sourceText: String,
+    val targetDialect: String,
+    val replacement: String,
+    val category: String = "custom",
+    val priority: Int = 100,
+    val isAdultOrSlang: Boolean = false,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)

@@ -2,9 +2,12 @@ package com.abdulrahman.lahjakey.data.backup
 
 import com.abdulrahman.lahjakey.data.local.ConversionCacheDao
 import com.abdulrahman.lahjakey.data.local.ConversionCacheEntity
+import com.abdulrahman.lahjakey.data.local.CustomLexiconDao
+import com.abdulrahman.lahjakey.data.local.CustomLexiconEntity
 import com.abdulrahman.lahjakey.data.local.TextShortcutDao
 import com.abdulrahman.lahjakey.data.local.TextShortcutEntity
 import com.abdulrahman.lahjakey.data.preferences.AppLanguage
+import com.abdulrahman.lahjakey.data.preferences.ConversionMode
 import com.abdulrahman.lahjakey.data.preferences.KeyboardThemeId
 import com.abdulrahman.lahjakey.data.preferences.OneHandedMode
 import com.abdulrahman.lahjakey.data.preferences.UserPreferencesRepository
@@ -13,6 +16,8 @@ import com.abdulrahman.lahjakey.domain.model.ModelPreset
 import com.abdulrahman.lahjakey.domain.model.SmartActionType
 import com.abdulrahman.lahjakey.domain.model.ThinkingLevel
 import com.abdulrahman.lahjakey.domain.model.ToneModifier
+import com.abdulrahman.lahjakey.domain.offline.model.CustomLexiconExportFile
+import com.abdulrahman.lahjakey.domain.offline.model.CustomLexiconRule
 import com.abdulrahman.lahjakey.domain.util.CacheKeyNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,28 +27,33 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class LahjaBackupPayload(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val appLanguage: String = "ar",
     val selectedDialectId: String = "iraqi",
     val selectedToneId: String = "natural",
     val pinnedDialectIds: List<String> = emptyList(),
     val autoDiacritics: Boolean = false,
     val showBeforeAfterPreview: Boolean = true,
+    val conversionMode: String = "auto",
+    val unfilteredSlangMode: Boolean = true,
+    val showQuickDialectBar: Boolean = false,
+    val showBottomSystemStrip: Boolean = false,
     val modelPresetId: String = "gemini_3_5_flash_lite",
     val customModelId: String = "",
     val heliumThinkingLevel: String = "minimal",
-    val themeId: String = "obsidian_amoled",
+    val themeId: String = "dark_slate_gboard",
     val useDynamicColor: Boolean = false,
-    val showKeyBorders: Boolean = true,
-    val showNumbersRow: Boolean = true,
-    val keyboardHeightScale: Float = 1.0f,
-    val bottomSafeSpacingDp: Int = 8,
+    val showKeyBorders: Boolean = false,
+    val showNumbersRow: Boolean = false,
+    val keyRowHeightDp: Int = 64,
+    val bottomSafeSpacingDp: Int = 14,
     val hapticStrengthMs: Int = 18,
     val keyClickSound: Boolean = false,
     val oneHandedMode: String = "off",
     val tabletSplitKeyboard: Boolean = true,
     val shortcuts: List<BackupShortcut> = emptyList(),
-    val favorites: List<BackupFavorite> = emptyList()
+    val favorites: List<BackupFavorite> = emptyList(),
+    val customLexicon: List<CustomLexiconRule> = emptyList()
 )
 
 @Serializable
@@ -65,7 +75,8 @@ data class BackupFavorite(
 class SettingsBackupManager(
     private val prefsRepo: UserPreferencesRepository,
     private val shortcutDao: TextShortcutDao,
-    private val cacheDao: ConversionCacheDao
+    private val cacheDao: ConversionCacheDao,
+    private val customLexiconDao: CustomLexiconDao
 ) {
     private val json = Json {
         prettyPrint = true
@@ -73,7 +84,7 @@ class SettingsBackupManager(
         encodeDefaults = true
     }
 
-    /** Exports preferences, pinned dialects, shortcuts, and favorites — NEVER includes API keys. */
+    /** Exports preferences, pinned dialects, shortcuts, favorites, and custom lexicon — NEVER includes API keys. */
     suspend fun exportToJson(): String = withContext(Dispatchers.IO) {
         val prefs = prefsRepo.current()
         val shortcuts = shortcutDao.getAll().map {
@@ -88,6 +99,17 @@ class SettingsBackupManager(
                 autoDiacritics = it.autoDiacritics
             )
         }
+        val lexicon = customLexiconDao.getAll().map {
+            CustomLexiconRule(
+                conceptKey = it.conceptKey,
+                sourceText = it.sourceText,
+                targetDialect = it.targetDialect,
+                replacement = it.replacement,
+                category = it.category,
+                priority = it.priority,
+                isAdultOrSlang = it.isAdultOrSlang
+            )
+        }
         val payload = LahjaBackupPayload(
             appLanguage = prefs.appLanguage.code,
             selectedDialectId = prefs.selectedDialectId,
@@ -95,6 +117,10 @@ class SettingsBackupManager(
             pinnedDialectIds = prefs.pinnedDialectIds,
             autoDiacritics = prefs.autoDiacritics,
             showBeforeAfterPreview = prefs.showBeforeAfterPreview,
+            conversionMode = prefs.conversionMode.id,
+            unfilteredSlangMode = prefs.unfilteredSlangMode,
+            showQuickDialectBar = prefs.showQuickDialectBar,
+            showBottomSystemStrip = prefs.showBottomSystemStrip,
             modelPresetId = prefs.modelPresetId,
             customModelId = prefs.customModelId,
             heliumThinkingLevel = prefs.heliumThinkingLevel,
@@ -102,22 +128,63 @@ class SettingsBackupManager(
             useDynamicColor = prefs.useDynamicColor,
             showKeyBorders = prefs.showKeyBorders,
             showNumbersRow = prefs.showNumbersRow,
-            keyboardHeightScale = prefs.keyboardHeightScale,
+            keyRowHeightDp = prefs.keyRowHeightDp,
             bottomSafeSpacingDp = prefs.bottomSafeSpacingDp,
             hapticStrengthMs = prefs.hapticStrengthMs,
             keyClickSound = prefs.keyClickSound,
             oneHandedMode = prefs.oneHandedMode.id,
             tabletSplitKeyboard = prefs.tabletSplitKeyboard,
             shortcuts = shortcuts,
-            favorites = favorites
+            favorites = favorites,
+            customLexicon = lexicon
         )
         json.encodeToString(payload)
+    }
+
+    suspend fun exportCustomLexiconJson(): String = withContext(Dispatchers.IO) {
+        val entries = customLexiconDao.getAll().map {
+            CustomLexiconRule(
+                conceptKey = it.conceptKey,
+                sourceText = it.sourceText,
+                targetDialect = it.targetDialect,
+                replacement = it.replacement,
+                category = it.category,
+                priority = it.priority,
+                isAdultOrSlang = it.isAdultOrSlang
+            )
+        }
+        json.encodeToString(CustomLexiconExportFile(entries = entries))
+    }
+
+    suspend fun importCustomLexiconJson(rawJson: String): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = json.decodeFromString<CustomLexiconExportFile>(rawJson.trim())
+            val now = System.currentTimeMillis()
+            val entities = file.entries
+                .filter { it.sourceText.isNotBlank() && it.replacement.isNotBlank() }
+                .map {
+                    CustomLexiconEntity(
+                        conceptKey = it.conceptKey.trim(),
+                        sourceText = it.sourceText.trim(),
+                        targetDialect = it.targetDialect.trim().ifBlank { "*" },
+                        replacement = it.replacement.trim(),
+                        category = it.category.trim().ifBlank { "custom" },
+                        priority = it.priority,
+                        isAdultOrSlang = it.isAdultOrSlang,
+                        updatedAtMs = now
+                    )
+                }
+            if (entities.isNotEmpty()) {
+                customLexiconDao.upsertAll(entities)
+            }
+            entities.size
+        }
     }
 
     suspend fun importFromJson(rawJson: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val payload = json.decodeFromString<LahjaBackupPayload>(rawJson.trim())
-            require(payload.schemaVersion in 1..2) { "Unsupported backup schema version" }
+            require(payload.schemaVersion in 1..3) { "Unsupported backup schema version" }
 
             prefsRepo.setAppLanguage(AppLanguage.fromCode(payload.appLanguage))
             prefsRepo.setSelectedDialect(ArabicDialect.fromId(payload.selectedDialectId))
@@ -129,6 +196,10 @@ class SettingsBackupManager(
             }
             prefsRepo.setAutoDiacritics(payload.autoDiacritics)
             prefsRepo.setShowBeforeAfterPreview(payload.showBeforeAfterPreview)
+            prefsRepo.setConversionMode(ConversionMode.fromId(payload.conversionMode))
+            prefsRepo.setUnfilteredSlangMode(payload.unfilteredSlangMode)
+            prefsRepo.setShowQuickDialectBar(payload.showQuickDialectBar)
+            prefsRepo.setShowBottomSystemStrip(payload.showBottomSystemStrip)
             prefsRepo.setModelConfig(
                 preset = ModelPreset.fromId(payload.modelPresetId),
                 customModelId = payload.customModelId,
@@ -138,7 +209,7 @@ class SettingsBackupManager(
             prefsRepo.setDynamicColor(payload.useDynamicColor)
             prefsRepo.setShowKeyBorders(payload.showKeyBorders)
             prefsRepo.setShowNumbersRow(payload.showNumbersRow)
-            prefsRepo.setKeyboardHeightScale(payload.keyboardHeightScale)
+            prefsRepo.setKeyRowHeightDp(payload.keyRowHeightDp)
             prefsRepo.setBottomSafeSpacingDp(payload.bottomSafeSpacingDp)
             prefsRepo.setHapticStrengthMs(payload.hapticStrengthMs)
             prefsRepo.setKeyClickSound(payload.keyClickSound)
@@ -185,6 +256,24 @@ class SettingsBackupManager(
                     )
                     importedItems++
                 }
+            }
+            val lexEntities = payload.customLexicon
+                .filter { it.sourceText.isNotBlank() && it.replacement.isNotBlank() }
+                .map {
+                    CustomLexiconEntity(
+                        conceptKey = it.conceptKey.trim(),
+                        sourceText = it.sourceText.trim(),
+                        targetDialect = it.targetDialect.trim().ifBlank { "*" },
+                        replacement = it.replacement.trim(),
+                        category = it.category.trim().ifBlank { "custom" },
+                        priority = it.priority,
+                        isAdultOrSlang = it.isAdultOrSlang,
+                        updatedAtMs = now
+                    )
+                }
+            if (lexEntities.isNotEmpty()) {
+                customLexiconDao.upsertAll(lexEntities)
+                importedItems += lexEntities.size
             }
             importedItems
         }

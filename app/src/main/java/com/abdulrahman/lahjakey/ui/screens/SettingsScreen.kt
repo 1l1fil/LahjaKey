@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.abdulrahman.lahjakey.AppContainer
 import com.abdulrahman.lahjakey.BuildConfig
 import com.abdulrahman.lahjakey.data.preferences.AppLanguage
+import com.abdulrahman.lahjakey.data.preferences.ConversionMode
 import com.abdulrahman.lahjakey.data.preferences.UserPreferences
 import com.abdulrahman.lahjakey.domain.model.ConnectionTestResult
 import com.abdulrahman.lahjakey.domain.model.ModelPreset
@@ -169,6 +171,73 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
+            }
+        }
+
+        // Hybrid Engine, Unfiltered Mode & Clean Toolbar
+        SettingsSectionCard(
+            icon = Icons.Rounded.Security,
+            title = if (ar) "وضع التحويل والوضع الحر وشريط الأدوات" else "Conversion Mode, Unfiltered Slang & Toolbar"
+        ) {
+            Text(
+                text = if (ar) "وضع المحرك الهجين:" else "Hybrid Engine Mode:",
+                style = MaterialTheme.typography.labelMedium
+            )
+            ConversionMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = prefs.conversionMode == mode,
+                    onClick = { scope.launch { container.preferencesRepository.setConversionMode(mode) } },
+                    label = { Text(if (ar) mode.arabicLabel else mode.englishLabel) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (ar) "الوضع الحر للعامية والألفاظ الحساسة (بدون فلترة)"
+                        else "Unfiltered Colloquial & Adult Slang Mode",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (ar) "منفصل تماماً عن حماية كلمات المرور وPIN وOTP التي تبقى مفعلة دائماً."
+                        else "Completely separate from password/PIN/OTP security protection (always ON).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = prefs.unfilteredSlangMode,
+                    onCheckedChange = { scope.launch { container.preferencesRepository.setUnfilteredSlangMode(it) } }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (ar) "إظهار شريط اللهجات السريع فوق الشريط العلوي"
+                        else "Show quick-convert dialect bar above toolbar",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (ar) "مطفأ افتراضياً لإبقاء الكيبورد نظيفاً (كل الميزات داخل زر ⊞)."
+                        else "OFF by default for a clean toolbar (all tools inside ⊞ Hub).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = prefs.showQuickDialectBar,
+                    onCheckedChange = { scope.launch { container.preferencesRepository.setShowQuickDialectBar(it) } }
+                )
             }
         }
 

@@ -28,7 +28,7 @@ fun KeyboardGrid(
     showNumbersRow: Boolean,
     showKeyBorders: Boolean,
     smartEnterAction: SmartEnterAction,
-    heightScale: Float,
+    rowHeightDp: Int,
     isSplitTablet: Boolean,
     isArabicAppUi: Boolean,
     palette: KeyboardPalette,
@@ -39,28 +39,30 @@ fun KeyboardGrid(
     onBackspaceHoldEnd: () -> Unit,
     onBackspaceWordDelete: () -> Unit,
     onEnterLongPressNewline: () -> Unit,
+    onSwitchLanguageDirect: (KeyboardMode) -> Unit,
+    onSwitchSystemIme: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val rows = remember(mode, shiftState, showNumbersRow) {
         KeyboardLayouts.rowsFor(mode, shiftState, showNumbersRow)
     }
-    val baseRowHeightDp = 46f * heightScale
-    val numbersRowHeightDp = 36f * heightScale
+    val mainRowHeight = rowHeightDp.toFloat()
+    val numbersRowHeight = (rowHeightDp * 0.72f).coerceIn(38f, 52f)
     val isRtlTypingMode = mode == KeyboardMode.ARABIC || mode == KeyboardMode.ARABIC_ALT
 
-    // Keep physical key layout positions LTR even when app UI is RTL Arabic.
+    // CRITICAL RTL MIRRORING GUARD: Physical key coordinates are strictly LEFT -> RIGHT.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = 3.dp, vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             rows.forEachIndexed { rowIndex, row ->
                 val isNumbersRow = showNumbersRow &&
                     (mode == KeyboardMode.ARABIC || mode == KeyboardMode.ENGLISH) &&
                     rowIndex == 0
-                val rowHeight = if (isNumbersRow) numbersRowHeightDp else baseRowHeightDp
+                val rowHeight = if (isNumbersRow) numbersRowHeight else mainRowHeight
 
                 if (isSplitTablet && rowIndex < rows.lastIndex) {
                     val (leftHalf, rightHalf) = remember(row) { KeyboardLayouts.splitRow(row) }
@@ -83,7 +85,9 @@ fun KeyboardGrid(
                                     onBackspaceHoldStart = onBackspaceHoldStart,
                                     onBackspaceHoldEnd = onBackspaceHoldEnd,
                                     onBackspaceWordDelete = onBackspaceWordDelete,
-                                    onEnterLongPressNewline = onEnterLongPressNewline
+                                    onEnterLongPressNewline = onEnterLongPressNewline,
+                                    onSwitchLanguageDirect = onSwitchLanguageDirect,
+                                    onSwitchSystemIme = onSwitchSystemIme
                                 )
                             }
                         }
@@ -106,7 +110,9 @@ fun KeyboardGrid(
                                     onBackspaceHoldStart = onBackspaceHoldStart,
                                     onBackspaceHoldEnd = onBackspaceHoldEnd,
                                     onBackspaceWordDelete = onBackspaceWordDelete,
-                                    onEnterLongPressNewline = onEnterLongPressNewline
+                                    onEnterLongPressNewline = onEnterLongPressNewline,
+                                    onSwitchLanguageDirect = onSwitchLanguageDirect,
+                                    onSwitchSystemIme = onSwitchSystemIme
                                 )
                             }
                         }
@@ -138,7 +144,9 @@ fun KeyboardGrid(
                                 onBackspaceHoldStart = onBackspaceHoldStart,
                                 onBackspaceHoldEnd = onBackspaceHoldEnd,
                                 onBackspaceWordDelete = onBackspaceWordDelete,
-                                onEnterLongPressNewline = onEnterLongPressNewline
+                                onEnterLongPressNewline = onEnterLongPressNewline,
+                                onSwitchLanguageDirect = onSwitchLanguageDirect,
+                                onSwitchSystemIme = onSwitchSystemIme
                             )
                         }
                     }

@@ -10,13 +10,23 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +53,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.abdulrahman.lahjakey.ime.layout.KeySpec
 import com.abdulrahman.lahjakey.ime.layout.KeyType
+import com.abdulrahman.lahjakey.ime.layout.KeyboardMode
 import com.abdulrahman.lahjakey.ime.layout.ShiftState
 import com.abdulrahman.lahjakey.ime.layout.SmartEnterAction
 import com.abdulrahman.lahjakey.ui.theme.IbmPlexSansArabic
@@ -68,7 +79,9 @@ fun KeyButton(
     onBackspaceHoldStart: () -> Unit,
     onBackspaceHoldEnd: () -> Unit,
     onBackspaceWordDelete: () -> Unit,
-    onEnterLongPressNewline: () -> Unit
+    onEnterLongPressNewline: () -> Unit,
+    onSwitchLanguageDirect: (KeyboardMode) -> Unit = {},
+    onSwitchSystemIme: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -80,6 +93,7 @@ fun KeyButton(
     var showVariants by remember(spec.id) { mutableStateOf(false) }
     var selectedVariantIndex by remember(spec.id) { mutableIntStateOf(0) }
     var showEnterMenu by remember(spec.id) { mutableStateOf(false) }
+    var showSpaceLangMenu by remember(spec.id) { mutableStateOf(false) }
 
     val currentOnKeyPress by rememberUpdatedState(onKeyPress)
     val currentOnCommitPopup by rememberUpdatedState(onCommitPopupText)
@@ -96,14 +110,18 @@ fun KeyButton(
         label = "key_scale"
     )
 
-    val isSpecial = spec.type != KeyType.CHAR && spec.type != KeyType.SPACE
+    val isSpecial = spec.type != KeyType.CHAR && spec.type != KeyType.SPACE && spec.type != KeyType.EMOJI_TOGGLE
     val isEnter = spec.type == KeyType.ENTER
     val isShiftActive = spec.type == KeyType.SHIFT && shiftState != ShiftState.OFF
+    val isBorderless = spec.isBorderlessIcon
 
     val keyBg: Color = when {
+        isBorderless && isPressed -> palette.keyPressed.copy(alpha = 0.45f)
+        isBorderless -> Color.Transparent
         isEnter -> palette.accent
         isShiftActive -> palette.accentSoft
         isPressed -> palette.keyPressed
+        spec.isCapsule -> palette.specialKeySurface
         isSpecial -> palette.specialKeySurface
         else -> palette.keySurface
     }
@@ -113,13 +131,14 @@ fun KeyButton(
         else -> palette.keyText
     }
     val displayLabel = when (spec.type) {
-        KeyType.ENTER -> if (isArabicAppUi) smartEnterAction.labelAr else smartEnterAction.labelEn
         KeyType.SHIFT -> if (shiftState == ShiftState.CAPS_LOCK) "⇪" else "⇧"
         else -> spec.label
     }
 
-    val keyShape = remember { RoundedCornerShape(9.dp) }
-    val popupShape = remember { RoundedCornerShape(10.dp) }
+    val keyShape = remember(spec.isCapsule) {
+        if (spec.isCapsule) CircleShape else RoundedCornerShape(9.dp)
+    }
+    val popupShape = remember { RoundedCornerShape(12.dp) }
 
     val gestureModifier = Modifier.pointerInput(spec.id, spec.longPressOptions, spec.type) {
         awaitEachGesture {
@@ -129,9 +148,19 @@ fun KeyButton(
             var accumX = 0f
             var lastX = down.position.x
             var scrubAccumulator = 0f
-            var longPressJob = if (spec.longPressOptions.isNotEmpty() || spec.type == KeyType.ENTER || spec.type == KeyType.BACKSPACE) {
+            val canLongPress = spec.longPressOptions.isNotEmpty() ||
+                spec.type == KeyType.ENTER ||
+                spec.type == KeyType.BACKSPACE ||
+                spec.type == KeyType.SPACE
+            val longPressJob = if (canLongPress) {
                 scope.launch {
-                    delay(if (spec.type == KeyType.BACKSPACE) 260L else 330L)
+                    delay(
+                        when (spec.type) {
+                            KeyType.BACKSPACE -> 260L
+                            KeyType.SPACE -> 440L
+                            else -> 320L
+                        }
+                    )
                     when {
                         spec.type == KeyType.BACKSPACE -> {
                             consumedAsLongOrSwipe = true
@@ -140,6 +169,10 @@ fun KeyButton(
                         spec.type == KeyType.ENTER -> {
                             consumedAsLongOrSwipe = true
                             showEnterMenu = true
+                        }
+                        spec.type == KeyType.SPACE -> {
+                            consumedAsLongOrSwipe = true
+                            showSpaceLangMenu = true
                         }
                         spec.longPressOptions.isNotEmpty() -> {
                             consumedAsLongOrSwipe = true
@@ -166,6 +199,7 @@ fun KeyButton(
                         spec.type == KeyType.SPACE -> {
                             scrubAccumulator += dx
                             if (abs(scrubAccumulator) >= scrubStepPx) {
+                                longPressJob?.cancel()
                                 val rawSteps = (scrubAccumulator / scrubStepPx).toInt()
                                 scrubAccumulator -= rawSteps * scrubStepPx
                                 val delta = if (currentIsRtl) -rawSteps else rawSteps
@@ -201,7 +235,7 @@ fun KeyButton(
                             currentOnCommitPopup(chosen)
                         }
                     }
-                    !consumedAsLongOrSwipe && !showEnterMenu -> {
+                    !consumedAsLongOrSwipe && !showEnterMenu && !showSpaceLangMenu -> {
                         currentOnKeyPress(spec)
                     }
                 }
@@ -213,14 +247,14 @@ fun KeyButton(
     Box(
         modifier = modifier
             .height(heightDp.dp)
-            .padding(horizontal = 2.dp, vertical = 3.dp)
+            .padding(horizontal = 2.dp, vertical = 4.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .background(keyBg, keyShape)
             .then(
-                if (showBorders && !isEnter) {
+                if (showBorders && !isEnter && !isBorderless) {
                     Modifier.border(0.6.dp, palette.keyBorder, keyShape)
                 } else {
                     Modifier
@@ -229,40 +263,92 @@ fun KeyButton(
             .then(gestureModifier),
         contentAlignment = Alignment.Center
     ) {
+        // Crisp top-right digit hint (1..0) or subtle dot hint on period key
         if (spec.secondaryHint != null && spec.type == KeyType.CHAR) {
-            Text(
-                text = spec.secondaryHint,
-                color = palette.keyHintText.copy(alpha = 0.72f),
-                fontSize = 8.5.sp,
-                fontFamily = IbmPlexSansArabic,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 2.dp, end = 4.dp)
-            )
+            if (spec.secondaryHint == "·") {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 6.dp)
+                        .size(4.dp)
+                        .background(palette.keyHintText.copy(alpha = 0.85f), CircleShape)
+                )
+            } else {
+                Text(
+                    text = spec.secondaryHint,
+                    color = palette.keyHintText,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = IbmPlexSansArabic,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 3.5.dp)
+                )
+            }
         }
 
-        val labelFontSize = when {
-            spec.type == KeyType.SPACE -> 12.sp
-            spec.type == KeyType.ENTER -> 11.5.sp
-            isSpecial && displayLabel.length >= 3 -> 11.sp
-            isSpecial -> 17.sp
-            spec.label.length >= 2 -> 14.sp
-            else -> 19.sp
-        }
+        when (spec.type) {
+            KeyType.BACKSPACE -> {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.Backspace,
+                    contentDescription = "Backspace",
+                    tint = palette.keyText,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
 
-        Text(
-            text = displayLabel,
-            color = textColor,
-            fontSize = labelFontSize,
-            fontWeight = if (isEnter || isShiftActive) FontWeight.Bold else FontWeight.Medium,
-            fontFamily = IbmPlexSansArabic,
-            maxLines = 1,
-            overflow = TextOverflow.Clip,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp)
-        )
+            KeyType.EMOJI_TOGGLE -> {
+                Icon(
+                    imageVector = Icons.Outlined.SentimentSatisfied,
+                    contentDescription = "Emoji",
+                    tint = palette.keyText,
+                    modifier = Modifier.size(23.dp)
+                )
+            }
+
+            KeyType.ENTER -> {
+                val enterIcon = when (smartEnterAction) {
+                    SmartEnterAction.SEARCH -> Icons.Rounded.Search
+                    SmartEnterAction.SEND -> Icons.AutoMirrored.Rounded.Send
+                    SmartEnterAction.DONE -> Icons.Rounded.Check
+                    SmartEnterAction.NEXT, SmartEnterAction.GO -> Icons.AutoMirrored.Rounded.ArrowForward
+                    SmartEnterAction.NEWLINE -> Icons.AutoMirrored.Rounded.KeyboardReturn
+                }
+                Icon(
+                    imageVector = enterIcon,
+                    contentDescription = smartEnterAction.name,
+                    tint = palette.onAccent,
+                    modifier = Modifier.size(25.dp)
+                )
+            }
+
+            else -> {
+                val baseFontSp = (heightDp * 0.39f).coerceIn(20f, 26f)
+                val labelFontSize = when {
+                    spec.type == KeyType.SPACE -> 14.sp
+                    spec.isCapsule -> 14.5.sp
+                    isSpecial && displayLabel.length >= 3 -> 11.5.sp
+                    isSpecial -> 18.sp
+                    spec.label == "." || spec.label == "،" -> (baseFontSp + 2f).sp
+                    spec.label.length >= 2 -> 16.sp
+                    else -> baseFontSp.sp
+                }
+
+                Text(
+                    text = displayLabel,
+                    color = textColor,
+                    fontSize = labelFontSize,
+                    fontWeight = if (spec.isCapsule || isShiftActive) FontWeight.Medium else FontWeight.Normal,
+                    fontFamily = IbmPlexSansArabic,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp)
+                )
+            }
+        }
 
         // Tactile floating key preview bubble
         if (isPressed && !showVariants && spec.type == KeyType.CHAR) {
@@ -274,26 +360,26 @@ fun KeyButton(
             ) {
                 Box(
                     modifier = Modifier
-                        .widthIn(min = 42.dp)
-                        .height(44.dp)
-                        .shadow(6.dp, popupShape)
+                        .widthIn(min = 46.dp)
+                        .height(48.dp)
+                        .shadow(8.dp, popupShape)
                         .background(palette.popupSurface, popupShape)
                         .border(1.dp, palette.accent.copy(alpha = 0.65f), popupShape)
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = spec.label,
                         color = palette.keyText,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 27.sp,
+                        fontWeight = FontWeight.Medium,
                         fontFamily = IbmPlexSansArabic
                     )
                 }
             }
         }
 
-        // Long-press variant picker (hamza / Iraqi extended letters / punctuation)
+        // Long-press variant picker (digits / hamza / regional letters / punctuation)
         if (showVariants && spec.longPressOptions.isNotEmpty()) {
             val popupOffsetY = with(density) { (-(heightDp + 12f)).dp.roundToPx() }
             Popup(
@@ -306,7 +392,7 @@ fun KeyButton(
                         .shadow(10.dp, popupShape)
                         .background(palette.popupSurface, popupShape)
                         .border(1.dp, palette.keyBorder, popupShape)
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                        .padding(horizontal = 5.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -315,10 +401,10 @@ fun KeyButton(
                         Box(
                             modifier = Modifier
                                 .widthIn(min = 34.dp)
-                                .height(38.dp)
+                                .height(40.dp)
                                 .background(
                                     if (selected) palette.accent else Color.Transparent,
-                                    RoundedCornerShape(7.dp)
+                                    RoundedCornerShape(8.dp)
                                 )
                                 .padding(horizontal = 6.dp),
                             contentAlignment = Alignment.Center
@@ -326,11 +412,83 @@ fun KeyButton(
                             Text(
                                 text = option,
                                 color = if (selected) palette.onAccent else palette.keyText,
-                                fontSize = 18.sp,
+                                fontSize = 19.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                 fontFamily = IbmPlexSansArabic
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Long-press Spacebar language & system IME switcher popup
+        if (showSpaceLangMenu) {
+            val popupOffsetY = with(density) { (-(heightDp + 12f)).dp.roundToPx() }
+            Popup(
+                alignment = Alignment.TopCenter,
+                offset = IntOffset(0, popupOffsetY),
+                onDismissRequest = { showSpaceLangMenu = false },
+                properties = PopupProperties(focusable = false)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .shadow(10.dp, popupShape)
+                        .background(palette.popupSurface, popupShape)
+                        .border(1.dp, palette.keyBorder, popupShape)
+                        .padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .background(if (isRtlTypingMode) palette.accent else palette.keySurface, RoundedCornerShape(8.dp))
+                            .clickable {
+                                showSpaceLangMenu = false
+                                onSwitchLanguageDirect(KeyboardMode.ARABIC)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "العربية",
+                            color = if (isRtlTypingMode) palette.onAccent else palette.keyText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = IbmPlexSansArabic
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .background(if (!isRtlTypingMode) palette.accent else palette.keySurface, RoundedCornerShape(8.dp))
+                            .clickable {
+                                showSpaceLangMenu = false
+                                onSwitchLanguageDirect(KeyboardMode.ENGLISH)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "English",
+                            color = if (!isRtlTypingMode) palette.onAccent else palette.keyText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = IbmPlexSansArabic
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .background(palette.keySurface, RoundedCornerShape(8.dp))
+                            .clickable {
+                                showSpaceLangMenu = false
+                                onSwitchSystemIme()
+                            }
+                            .padding(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = "Switch IME",
+                            tint = palette.keyText,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -355,7 +513,7 @@ fun KeyButton(
                 ) {
                     Box(
                         modifier = Modifier
-                            .background(palette.keySurface, RoundedCornerShape(7.dp))
+                            .background(palette.keySurface, RoundedCornerShape(8.dp))
                             .clickable {
                                 showEnterMenu = false
                                 currentOnEnterNewline()
@@ -372,7 +530,7 @@ fun KeyButton(
                     if (smartEnterAction != SmartEnterAction.NEWLINE) {
                         Box(
                             modifier = Modifier
-                                .background(palette.accent, RoundedCornerShape(7.dp))
+                                .background(palette.accent, RoundedCornerShape(8.dp))
                                 .clickable {
                                     showEnterMenu = false
                                     currentOnKeyPress(spec)

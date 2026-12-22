@@ -7,6 +7,8 @@ import com.abdulrahman.lahjakey.data.local.LahjaDatabase
 import com.abdulrahman.lahjakey.data.local.TextShortcutEntity
 import com.abdulrahman.lahjakey.data.preferences.UserPreferencesRepository
 import com.abdulrahman.lahjakey.data.repository.DialectConversionRepository
+import com.abdulrahman.lahjakey.domain.offline.LocalDialectEngine
+import com.abdulrahman.lahjakey.ime.emoji.EmojiRepository
 import com.abdulrahman.lahjakey.security.ApiKeyCryptoManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,21 +37,31 @@ class AppContainer(context: Context) {
     val cryptoManager: ApiKeyCryptoManager = ApiKeyCryptoManager()
     val preferencesRepository: UserPreferencesRepository = UserPreferencesRepository(appContext, cryptoManager)
     val geminiApiClient: GeminiApiClient = GeminiApiClient()
+    val localDialectEngine: LocalDialectEngine by lazy { LocalDialectEngine.loadFromAssets(appContext) }
+    val emojiRepository: EmojiRepository = EmojiRepository(appContext)
+
     val conversionRepository: DialectConversionRepository = DialectConversionRepository(
         cacheDao = database.conversionCacheDao(),
+        customLexiconDao = database.customLexiconDao(),
         prefsRepo = preferencesRepository,
-        geminiClient = geminiApiClient
+        geminiClient = geminiApiClient,
+        localDialectEngine = localDialectEngine
     )
     val backupManager: SettingsBackupManager = SettingsBackupManager(
         prefsRepo = preferencesRepository,
         shortcutDao = database.textShortcutDao(),
-        cacheDao = database.conversionCacheDao()
+        cacheDao = database.conversionCacheDao(),
+        customLexiconDao = database.customLexiconDao()
     )
     val voiceResultBus: VoiceResultBus = VoiceResultBus()
 
     init {
         appScope.launch {
             seedDefaultShortcuts()
+        }
+        // Pre-warm full Unicode emoji dataset asynchronously off the main thread
+        appScope.launch(Dispatchers.Default) {
+            emojiRepository.getDataset()
         }
     }
 
