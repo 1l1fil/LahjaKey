@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.abdulrahman.lahjakey.data.preferences.SpacebarSwipeMode
 import com.abdulrahman.lahjakey.ime.layout.KeySpec
 import com.abdulrahman.lahjakey.ime.layout.KeyboardLayouts
 import com.abdulrahman.lahjakey.ime.layout.KeyboardMode
@@ -27,6 +28,8 @@ fun KeyboardGrid(
     shiftState: ShiftState,
     showNumbersRow: Boolean,
     showKeyBorders: Boolean,
+    showKeyPressPopup: Boolean = true,
+    spacebarSwipeMode: SpacebarSwipeMode = SpacebarSwipeMode.SWITCH_LANGUAGE,
     smartEnterAction: SmartEnterAction,
     rowHeightDp: Int,
     isSplitTablet: Boolean,
@@ -35,6 +38,7 @@ fun KeyboardGrid(
     onKeyPress: (KeySpec) -> Unit,
     onCommitPopupText: (String) -> Unit,
     onSpaceScrub: (Int) -> Unit,
+    onSpaceSwipeLanguage: () -> Unit = {},
     onBackspaceHoldStart: () -> Unit,
     onBackspaceHoldEnd: () -> Unit,
     onBackspaceWordDelete: () -> Unit,
@@ -73,6 +77,8 @@ fun KeyboardGrid(
                                     spec = spec,
                                     palette = palette,
                                     showBorders = showKeyBorders,
+                                    showKeyPressPopup = showKeyPressPopup,
+                                    spacebarSwipeMode = spacebarSwipeMode,
                                     shiftState = shiftState,
                                     smartEnterAction = smartEnterAction,
                                     isArabicAppUi = isArabicAppUi,
@@ -82,6 +88,7 @@ fun KeyboardGrid(
                                     onKeyPress = onKeyPress,
                                     onCommitPopupText = onCommitPopupText,
                                     onSpaceScrub = onSpaceScrub,
+                                    onSpaceSwipeLanguage = onSpaceSwipeLanguage,
                                     onBackspaceHoldStart = onBackspaceHoldStart,
                                     onBackspaceHoldEnd = onBackspaceHoldEnd,
                                     onBackspaceWordDelete = onBackspaceWordDelete,
@@ -98,6 +105,8 @@ fun KeyboardGrid(
                                     spec = spec,
                                     palette = palette,
                                     showBorders = showKeyBorders,
+                                    showKeyPressPopup = showKeyPressPopup,
+                                    spacebarSwipeMode = spacebarSwipeMode,
                                     shiftState = shiftState,
                                     smartEnterAction = smartEnterAction,
                                     isArabicAppUi = isArabicAppUi,
@@ -107,6 +116,7 @@ fun KeyboardGrid(
                                     onKeyPress = onKeyPress,
                                     onCommitPopupText = onCommitPopupText,
                                     onSpaceScrub = onSpaceScrub,
+                                    onSpaceSwipeLanguage = onSpaceSwipeLanguage,
                                     onBackspaceHoldStart = onBackspaceHoldStart,
                                     onBackspaceHoldEnd = onBackspaceHoldEnd,
                                     onBackspaceWordDelete = onBackspaceWordDelete,
@@ -132,6 +142,8 @@ fun KeyboardGrid(
                                 spec = spec,
                                 palette = palette,
                                 showBorders = showKeyBorders,
+                                showKeyPressPopup = showKeyPressPopup,
+                                spacebarSwipeMode = spacebarSwipeMode,
                                 shiftState = shiftState,
                                 smartEnterAction = smartEnterAction,
                                 isArabicAppUi = isArabicAppUi,
@@ -141,6 +153,7 @@ fun KeyboardGrid(
                                 onKeyPress = onKeyPress,
                                 onCommitPopupText = onCommitPopupText,
                                 onSpaceScrub = onSpaceScrub,
+                                onSpaceSwipeLanguage = onSpaceSwipeLanguage,
                                 onBackspaceHoldStart = onBackspaceHoldStart,
                                 onBackspaceHoldEnd = onBackspaceHoldEnd,
                                 onBackspaceWordDelete = onBackspaceWordDelete,

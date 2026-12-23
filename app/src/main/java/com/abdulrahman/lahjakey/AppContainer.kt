@@ -9,6 +9,9 @@ import com.abdulrahman.lahjakey.data.preferences.UserPreferencesRepository
 import com.abdulrahman.lahjakey.data.repository.DialectConversionRepository
 import com.abdulrahman.lahjakey.domain.offline.LocalDialectEngine
 import com.abdulrahman.lahjakey.ime.emoji.EmojiRepository
+import com.abdulrahman.lahjakey.ime.suggestion.FuzzySuggestionEngine
+import com.abdulrahman.lahjakey.ime.suggestion.PersonalLearningManager
+import com.abdulrahman.lahjakey.ime.suggestion.RoomPersonalLearningStore
 import com.abdulrahman.lahjakey.security.ApiKeyCryptoManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +42,15 @@ class AppContainer(context: Context) {
     val geminiApiClient: GeminiApiClient = GeminiApiClient()
     val localDialectEngine: LocalDialectEngine by lazy { LocalDialectEngine.loadFromAssets(appContext) }
     val emojiRepository: EmojiRepository = EmojiRepository(appContext)
+    val fuzzySuggestionEngine: FuzzySuggestionEngine = FuzzySuggestionEngine(appContext)
+    val personalLearningManager: PersonalLearningManager = PersonalLearningManager(
+        store = RoomPersonalLearningStore(
+            learnedWordDao = database.learnedWordDao(),
+            learnedCorrectionDao = database.learnedCorrectionDao(),
+            bigramDao = database.bigramDao()
+        ),
+        suggestionEngine = fuzzySuggestionEngine
+    )
 
     val conversionRepository: DialectConversionRepository = DialectConversionRepository(
         cacheDao = database.conversionCacheDao(),
@@ -51,7 +63,9 @@ class AppContainer(context: Context) {
         prefsRepo = preferencesRepository,
         shortcutDao = database.textShortcutDao(),
         cacheDao = database.conversionCacheDao(),
-        customLexiconDao = database.customLexiconDao()
+        customLexiconDao = database.customLexiconDao(),
+        learnedWordDao = database.learnedWordDao(),
+        learnedCorrectionDao = database.learnedCorrectionDao()
     )
     val voiceResultBus: VoiceResultBus = VoiceResultBus()
 
@@ -59,9 +73,13 @@ class AppContainer(context: Context) {
         appScope.launch {
             seedDefaultShortcuts()
         }
-        // Pre-warm full Unicode emoji dataset asynchronously off the main thread
+        // Pre-warm full Unicode emoji dataset, frequency dictionaries & personal cache off the main thread
         appScope.launch(Dispatchers.Default) {
             emojiRepository.getDataset()
+        }
+        appScope.launch(Dispatchers.Default) {
+            fuzzySuggestionEngine.ensureLoaded()
+            personalLearningManager.refreshEngineCache()
         }
     }
 

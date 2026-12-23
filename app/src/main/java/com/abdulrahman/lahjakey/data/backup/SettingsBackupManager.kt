@@ -4,12 +4,17 @@ import com.abdulrahman.lahjakey.data.local.ConversionCacheDao
 import com.abdulrahman.lahjakey.data.local.ConversionCacheEntity
 import com.abdulrahman.lahjakey.data.local.CustomLexiconDao
 import com.abdulrahman.lahjakey.data.local.CustomLexiconEntity
+import com.abdulrahman.lahjakey.data.local.LearnedCorrectionDao
+import com.abdulrahman.lahjakey.data.local.LearnedCorrectionEntity
+import com.abdulrahman.lahjakey.data.local.LearnedWordDao
+import com.abdulrahman.lahjakey.data.local.LearnedWordEntity
 import com.abdulrahman.lahjakey.data.local.TextShortcutDao
 import com.abdulrahman.lahjakey.data.local.TextShortcutEntity
 import com.abdulrahman.lahjakey.data.preferences.AppLanguage
 import com.abdulrahman.lahjakey.data.preferences.ConversionMode
 import com.abdulrahman.lahjakey.data.preferences.KeyboardThemeId
 import com.abdulrahman.lahjakey.data.preferences.OneHandedMode
+import com.abdulrahman.lahjakey.data.preferences.SpacebarSwipeMode
 import com.abdulrahman.lahjakey.data.preferences.UserPreferencesRepository
 import com.abdulrahman.lahjakey.domain.model.ArabicDialect
 import com.abdulrahman.lahjakey.domain.model.ModelPreset
@@ -27,7 +32,7 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class LahjaBackupPayload(
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val appLanguage: String = "ar",
     val selectedDialectId: String = "iraqi",
     val selectedToneId: String = "natural",
@@ -38,6 +43,10 @@ data class LahjaBackupPayload(
     val unfilteredSlangMode: Boolean = true,
     val showQuickDialectBar: Boolean = false,
     val showBottomSystemStrip: Boolean = false,
+    val showKeyPressPopup: Boolean = true,
+    val autoCorrectOnSpace: Boolean = false,
+    val personalLearningEnabled: Boolean = true,
+    val spacebarSwipeMode: String = "switch_language",
     val modelPresetId: String = "gemini_3_5_flash_lite",
     val customModelId: String = "",
     val heliumThinkingLevel: String = "minimal",
@@ -53,7 +62,23 @@ data class LahjaBackupPayload(
     val tabletSplitKeyboard: Boolean = true,
     val shortcuts: List<BackupShortcut> = emptyList(),
     val favorites: List<BackupFavorite> = emptyList(),
-    val customLexicon: List<CustomLexiconRule> = emptyList()
+    val customLexicon: List<CustomLexiconRule> = emptyList(),
+    val learnedWords: List<BackupLearnedWord> = emptyList(),
+    val learnedCorrections: List<BackupLearnedCorrection> = emptyList()
+)
+
+@Serializable
+data class BackupLearnedWord(
+    val word: String,
+    val language: String,
+    val useCount: Int = 1
+)
+
+@Serializable
+data class BackupLearnedCorrection(
+    val typoNormalized: String,
+    val correctedWord: String,
+    val useCount: Int = 1
 )
 
 @Serializable
@@ -76,7 +101,9 @@ class SettingsBackupManager(
     private val prefsRepo: UserPreferencesRepository,
     private val shortcutDao: TextShortcutDao,
     private val cacheDao: ConversionCacheDao,
-    private val customLexiconDao: CustomLexiconDao
+    private val customLexiconDao: CustomLexiconDao,
+    private val learnedWordDao: LearnedWordDao? = null,
+    private val learnedCorrectionDao: LearnedCorrectionDao? = null
 ) {
     private val json = Json {
         prettyPrint = true
@@ -84,7 +111,7 @@ class SettingsBackupManager(
         encodeDefaults = true
     }
 
-    /** Exports preferences, pinned dialects, shortcuts, favorites, and custom lexicon — NEVER includes API keys. */
+    /** Exports preferences, pinned dialects, shortcuts, favorites, custom lexicon, and personal dictionary — NEVER includes API keys. */
     suspend fun exportToJson(): String = withContext(Dispatchers.IO) {
         val prefs = prefsRepo.current()
         val shortcuts = shortcutDao.getAll().map {
@@ -110,6 +137,19 @@ class SettingsBackupManager(
                 isAdultOrSlang = it.isAdultOrSlang
             )
         }
+        val learnedWords = learnedWordDao?.getAll()
+            ?.filter { it.isConfirmed }
+            ?.map { BackupLearnedWord(word = it.word, language = it.language, useCount = it.useCount) }
+            .orEmpty()
+        val learnedCorrections = learnedCorrectionDao?.getAll()
+            ?.map {
+                BackupLearnedCorrection(
+                    typoNormalized = it.typoNormalized,
+                    correctedWord = it.correctedWord,
+                    useCount = it.useCount
+                )
+            }
+            .orEmpty()
         val payload = LahjaBackupPayload(
             appLanguage = prefs.appLanguage.code,
             selectedDialectId = prefs.selectedDialectId,
@@ -121,6 +161,10 @@ class SettingsBackupManager(
             unfilteredSlangMode = prefs.unfilteredSlangMode,
             showQuickDialectBar = prefs.showQuickDialectBar,
             showBottomSystemStrip = prefs.showBottomSystemStrip,
+            showKeyPressPopup = prefs.showKeyPressPopup,
+            autoCorrectOnSpace = prefs.autoCorrectOnSpace,
+            personalLearningEnabled = prefs.personalLearningEnabled,
+            spacebarSwipeMode = prefs.spacebarSwipeMode.id,
             modelPresetId = prefs.modelPresetId,
             customModelId = prefs.customModelId,
             heliumThinkingLevel = prefs.heliumThinkingLevel,
@@ -136,7 +180,9 @@ class SettingsBackupManager(
             tabletSplitKeyboard = prefs.tabletSplitKeyboard,
             shortcuts = shortcuts,
             favorites = favorites,
-            customLexicon = lexicon
+            customLexicon = lexicon,
+            learnedWords = learnedWords,
+            learnedCorrections = learnedCorrections
         )
         json.encodeToString(payload)
     }
@@ -200,6 +246,10 @@ class SettingsBackupManager(
             prefsRepo.setUnfilteredSlangMode(payload.unfilteredSlangMode)
             prefsRepo.setShowQuickDialectBar(payload.showQuickDialectBar)
             prefsRepo.setShowBottomSystemStrip(payload.showBottomSystemStrip)
+            prefsRepo.setShowKeyPressPopup(payload.showKeyPressPopup)
+            prefsRepo.setAutoCorrectOnSpace(payload.autoCorrectOnSpace)
+            prefsRepo.setPersonalLearningEnabled(payload.personalLearningEnabled)
+            prefsRepo.setSpacebarSwipeMode(SpacebarSwipeMode.fromId(payload.spacebarSwipeMode))
             prefsRepo.setModelConfig(
                 preset = ModelPreset.fromId(payload.modelPresetId),
                 customModelId = payload.customModelId,
@@ -275,7 +325,56 @@ class SettingsBackupManager(
                 customLexiconDao.upsertAll(lexEntities)
                 importedItems += lexEntities.size
             }
+            if (learnedWordDao != null && payload.learnedWords.isNotEmpty()) {
+                val wordEntities = payload.learnedWords
+                    .filter { it.word.isNotBlank() }
+                    .map {
+                        LearnedWordEntity(
+                            word = it.word.trim(),
+                            normalizedWord = normalizeForBackup(it.word.trim()),
+                            language = it.language.trim().ifBlank { "ar" },
+                            useCount = it.useCount.coerceAtLeast(1),
+                            pendingCount = 0,
+                            isConfirmed = true,
+                            lastUsedAt = now
+                        )
+                    }
+                if (wordEntities.isNotEmpty()) {
+                    learnedWordDao.upsertAll(wordEntities)
+                    importedItems += wordEntities.size
+                }
+            }
+            if (learnedCorrectionDao != null && payload.learnedCorrections.isNotEmpty()) {
+                val corrEntities = payload.learnedCorrections
+                    .filter { it.typoNormalized.isNotBlank() && it.correctedWord.isNotBlank() }
+                    .map {
+                        LearnedCorrectionEntity(
+                            typoNormalized = normalizeForBackup(it.typoNormalized.trim()),
+                            correctedWord = it.correctedWord.trim(),
+                            useCount = it.useCount.coerceAtLeast(1),
+                            lastUsedAt = now
+                        )
+                    }
+                if (corrEntities.isNotEmpty()) {
+                    learnedCorrectionDao.upsertAll(corrEntities)
+                    importedItems += corrEntities.size
+                }
+            }
             importedItems
         }
+    }
+
+    private fun normalizeForBackup(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input.lowercase()) {
+            when (ch) {
+                'أ', 'إ', 'آ', 'ٱ' -> sb.append('ا')
+                'ة' -> sb.append('ه')
+                'ى' -> sb.append('ي')
+                '\u0640', in '\u064B'..'\u065F', '\u0670' -> Unit
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 }

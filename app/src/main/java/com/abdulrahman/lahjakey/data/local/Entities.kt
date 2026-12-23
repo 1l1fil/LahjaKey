@@ -69,3 +69,62 @@ data class CustomLexiconEntity(
     val isAdultOrSlang: Boolean = false,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "learned_words",
+    indices = [
+        Index(value = ["normalizedWord", "language"], unique = true),
+        Index(value = ["isConfirmed", "useCount"])
+    ]
+)
+data class LearnedWordEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val word: String,
+    val normalizedWord: String,
+    val language: String,
+    val useCount: Int = 0,
+    val pendingCount: Int = 0,
+    val isConfirmed: Boolean = false,
+    val lastUsedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "learned_corrections",
+    indices = [
+        Index(value = ["typoNormalized"], unique = true),
+        Index(value = ["useCount"])
+    ]
+)
+data class LearnedCorrectionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val typoNormalized: String,
+    val correctedWord: String,
+    val useCount: Int = 1,
+    val lastUsedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "bigrams",
+    primaryKeys = ["prevWord", "nextWord"],
+    indices = [
+        Index(value = ["prevWord", "useCount"])
+    ]
+)
+data class BigramEntity(
+    val prevWord: String,
+    val nextWord: String,
+    val useCount: Int = 1
+)
+
+@Entity(
+    tableName = "emoji_usage",
+    indices = [
+        Index(value = ["useCount", "lastUsedAt"])
+    ]
+)
+data class EmojiUsageEntity(
+    @PrimaryKey val emoji: String,
+    val useCount: Int = 1,
+    val lastUsedAt: Long = System.currentTimeMillis()
+)
+

@@ -1,7 +1,13 @@
 package com.abdulrahman.lahjakey.ime.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.abdulrahman.lahjakey.data.preferences.SpacebarSwipeMode
 import com.abdulrahman.lahjakey.ime.layout.KeySpec
 import com.abdulrahman.lahjakey.ime.layout.KeyType
 import com.abdulrahman.lahjakey.ime.layout.KeyboardMode
@@ -67,6 +74,8 @@ fun KeyButton(
     spec: KeySpec,
     palette: KeyboardPalette,
     showBorders: Boolean,
+    showKeyPressPopup: Boolean = true,
+    spacebarSwipeMode: SpacebarSwipeMode = SpacebarSwipeMode.SWITCH_LANGUAGE,
     shiftState: ShiftState,
     smartEnterAction: SmartEnterAction,
     isArabicAppUi: Boolean,
@@ -76,6 +85,7 @@ fun KeyButton(
     onKeyPress: (KeySpec) -> Unit,
     onCommitPopupText: (String) -> Unit,
     onSpaceScrub: (Int) -> Unit,
+    onSpaceSwipeLanguage: () -> Unit = {},
     onBackspaceHoldStart: () -> Unit,
     onBackspaceHoldEnd: () -> Unit,
     onBackspaceWordDelete: () -> Unit,
@@ -86,6 +96,8 @@ fun KeyButton(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val scrubStepPx = remember(density) { with(density) { 18.dp.toPx() } }
+    val langSwipeThresholdPx = remember(density) { with(density) { 30.dp.toPx() } }
+    val langFlingThresholdPx = remember(density) { with(density) { 18.dp.toPx() } }
     val wordDeleteSwipePx = remember(density) { with(density) { 54.dp.toPx() } }
     val variantStepPx = remember(density) { with(density) { 34.dp.toPx() } }
 
@@ -94,10 +106,13 @@ fun KeyButton(
     var selectedVariantIndex by remember(spec.id) { mutableIntStateOf(0) }
     var showEnterMenu by remember(spec.id) { mutableStateOf(false) }
     var showSpaceLangMenu by remember(spec.id) { mutableStateOf(false) }
+    var spaceSlideDir by remember(spec.id) { mutableIntStateOf(1) }
 
     val currentOnKeyPress by rememberUpdatedState(onKeyPress)
     val currentOnCommitPopup by rememberUpdatedState(onCommitPopupText)
     val currentOnSpaceScrub by rememberUpdatedState(onSpaceScrub)
+    val currentOnSpaceSwipeLang by rememberUpdatedState(onSpaceSwipeLanguage)
+    val currentSpaceSwipeMode by rememberUpdatedState(spacebarSwipeMode)
     val currentOnBsStart by rememberUpdatedState(onBackspaceHoldStart)
     val currentOnBsEnd by rememberUpdatedState(onBackspaceHoldEnd)
     val currentOnWordDelete by rememberUpdatedState(onBackspaceWordDelete)
@@ -143,8 +158,11 @@ fun KeyButton(
     val gestureModifier = Modifier.pointerInput(spec.id, spec.longPressOptions, spec.type) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            val downTimeMs = System.currentTimeMillis()
             isPressed = true
             var consumedAsLongOrSwipe = false
+            var spaceSwitchedThisGesture = false
+            var spaceCursorModeAfterLongPress = false
             var accumX = 0f
             var lastX = down.position.x
             var scrubAccumulator = 0f
@@ -172,6 +190,7 @@ fun KeyButton(
                         }
                         spec.type == KeyType.SPACE -> {
                             consumedAsLongOrSwipe = true
+                            spaceCursorModeAfterLongPress = true
                             showSpaceLangMenu = true
                         }
                         spec.longPressOptions.isNotEmpty() -> {
@@ -197,15 +216,31 @@ fun KeyButton(
 
                     when {
                         spec.type == KeyType.SPACE -> {
-                            scrubAccumulator += dx
-                            if (abs(scrubAccumulator) >= scrubStepPx) {
-                                longPressJob?.cancel()
-                                val rawSteps = (scrubAccumulator / scrubStepPx).toInt()
-                                scrubAccumulator -= rawSteps * scrubStepPx
-                                val delta = if (currentIsRtl) -rawSteps else rawSteps
-                                if (delta != 0) {
+                            val elapsedMs = System.currentTimeMillis() - downTimeMs
+                            val useCursorScrub = currentSpaceSwipeMode == SpacebarSwipeMode.CURSOR_MOVE ||
+                                spaceCursorModeAfterLongPress
+                            if (!useCursorScrub) {
+                                // Fast horizontal swipe switches Arabic <-> English strictly ONCE per gesture
+                                val isFastFlick = elapsedMs < 140L && abs(accumX) >= langFlingThresholdPx
+                                if (!spaceSwitchedThisGesture && (abs(accumX) >= langSwipeThresholdPx || isFastFlick)) {
+                                    longPressJob?.cancel()
+                                    spaceSwitchedThisGesture = true
                                     consumedAsLongOrSwipe = true
-                                    currentOnSpaceScrub(delta)
+                                    spaceSlideDir = if (accumX >= 0f) 1 else -1
+                                    currentOnSpaceSwipeLang()
+                                }
+                            } else if (!spaceSwitchedThisGesture) {
+                                scrubAccumulator += dx
+                                if (abs(scrubAccumulator) >= scrubStepPx) {
+                                    longPressJob?.cancel()
+                                    showSpaceLangMenu = false
+                                    val rawSteps = (scrubAccumulator / scrubStepPx).toInt()
+                                    scrubAccumulator -= rawSteps * scrubStepPx
+                                    val delta = if (currentIsRtl) -rawSteps else rawSteps
+                                    if (delta != 0) {
+                                        consumedAsLongOrSwipe = true
+                                        currentOnSpaceScrub(delta)
+                                    }
                                 }
                             }
                         }
@@ -322,10 +357,35 @@ fun KeyButton(
                 )
             }
 
+            KeyType.SPACE -> {
+                AnimatedContent(
+                    targetState = displayLabel,
+                    transitionSpec = {
+                        val dir = if (spaceSlideDir >= 0) 1 else -1
+                        (slideInHorizontally(tween(130)) { width -> dir * (width / 2) } + fadeIn(tween(110))) togetherWith
+                            (slideOutHorizontally(tween(130)) { width -> -dir * (width / 2) } + fadeOut(tween(90)))
+                    },
+                    label = "space_lang_slide"
+                ) { animatedLabel ->
+                    Text(
+                        text = animatedLabel,
+                        color = textColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = IbmPlexSansArabic,
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp)
+                    )
+                }
+            }
+
             else -> {
                 val baseFontSp = (heightDp * 0.39f).coerceIn(20f, 26f)
                 val labelFontSize = when {
-                    spec.type == KeyType.SPACE -> 14.sp
                     spec.isCapsule -> 14.5.sp
                     isSpecial && displayLabel.length >= 3 -> 11.5.sp
                     isSpecial -> 18.sp
@@ -350,8 +410,8 @@ fun KeyButton(
             }
         }
 
-        // Tactile floating key preview bubble
-        if (isPressed && !showVariants && spec.type == KeyType.CHAR) {
+        // Tactile floating key preview bubble (toggleable; long-press popups always work)
+        if (showKeyPressPopup && isPressed && !showVariants && spec.type == KeyType.CHAR) {
             val bubbleOffsetY = with(density) { (-(heightDp + 10f)).dp.roundToPx() }
             Popup(
                 alignment = Alignment.TopCenter,

@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
@@ -39,6 +40,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +59,7 @@ import com.abdulrahman.lahjakey.AppContainer
 import com.abdulrahman.lahjakey.BuildConfig
 import com.abdulrahman.lahjakey.data.preferences.AppLanguage
 import com.abdulrahman.lahjakey.data.preferences.ConversionMode
+import com.abdulrahman.lahjakey.data.preferences.SpacebarSwipeMode
 import com.abdulrahman.lahjakey.data.preferences.UserPreferences
 import com.abdulrahman.lahjakey.domain.model.ConnectionTestResult
 import com.abdulrahman.lahjakey.domain.model.ModelPreset
@@ -69,13 +72,19 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     container: AppContainer,
     prefs: UserPreferences,
-    onOpenOnboarding: () -> Unit
+    onOpenOnboarding: () -> Unit,
+    onOpenPersonalDictionary: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val strings = LocalAppStrings.current
     val palette = LocalKeyboardPalette.current
     val clipboard = LocalClipboard.current
     val ar = strings.isArabic
+
+    val learnedWords by container.database.learnedWordDao().observeConfirmed()
+        .collectAsState(initial = emptyList())
+    val learnedCorrections by container.database.learnedCorrectionDao().observeAll()
+        .collectAsState(initial = emptyList())
 
     var apiKeyInput by remember { mutableStateOf("") }
     var isTesting by remember { mutableStateOf(false) }
@@ -99,6 +108,57 @@ fun SettingsScreen(
             text = if (ar) "الإعدادات والخصوصية" else "Settings & Privacy",
             style = MaterialTheme.typography.headlineSmall
         )
+
+        // Smart typing, Personal Dictionary & Spacebar Swipe (v2.1)
+        SettingsSectionCard(
+            icon = Icons.AutoMirrored.Rounded.MenuBook,
+            title = if (ar) "الكتابة الذكية والقاموس وسحب المسافة" else "Smart Typing, Dictionary & Spacebar"
+        ) {
+            Button(
+                onClick = onOpenPersonalDictionary,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (ar) "قاموسي الشخصي والتصحيحات (${learnedWords.size} كلمة • ${learnedCorrections.size} تصحيح)"
+                    else "My Dictionary & Corrections (${learnedWords.size} words • ${learnedCorrections.size} fixes)"
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (ar) "التصحيح التلقائي عند المسافة" else "Auto-correct on Space",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (ar) "مطفأ افتراضياً (التصحيح بالضغط على الاقتراح فقط). عند التفعيل يمكنك التراجع بضغطة حذف واحدة."
+                        else "OFF by default (tap-to-correct only). When ON, single Backspace reverts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = prefs.autoCorrectOnSpace,
+                    onCheckedChange = { scope.launch { container.preferencesRepository.setAutoCorrectOnSpace(it) } }
+                )
+            }
+            Text(
+                text = if (ar) "سحب شريط المسافة:" else "Spacebar Swipe:",
+                style = MaterialTheme.typography.labelMedium
+            )
+            SpacebarSwipeMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = prefs.spacebarSwipeMode == mode,
+                    onClick = { scope.launch { container.preferencesRepository.setSpacebarSwipeMode(mode) } },
+                    label = { Text(if (ar) mode.arabicLabel else mode.englishLabel) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
 
         // Encrypted API key section
         SettingsSectionCard(

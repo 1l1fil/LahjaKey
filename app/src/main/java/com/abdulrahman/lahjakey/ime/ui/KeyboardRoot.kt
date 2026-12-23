@@ -103,6 +103,7 @@ fun KeyboardRoot(controller: ImeController) {
                         onToggleDiacritics = controller::toggleAutoDiacritics,
                         onCycleConversionMode = controller::cycleConversionMode,
                         onCycleOneHanded = controller::cycleOneHandedMode,
+                        onToggleKeyPressPopup = controller::toggleKeyPressPopup,
                         onOpenSettings = controller::openSettings,
                         onClose = controller::closeOverlay
                     )
@@ -117,16 +118,27 @@ fun KeyboardRoot(controller: ImeController) {
                     )
                     KeyboardOverlayPanel.EMOJI -> EmojiPickerPanel(
                         dataset = state.emojiDataset,
-                        recentEmojis = prefs.recentEmojis,
-                        searchQuery = state.emojiSearchQuery,
-                        searchResults = state.emojiSearchResults,
+                        mostUsedEmojis = state.mostUsedEmojis,
                         isArabicUi = isArabicUi,
                         palette = palette,
                         heightDp = exactGridHeightDp,
-                        onSearchChange = controller::updateEmojiSearch,
+                        onOpenEmojiSearch = controller::openEmojiSearch,
                         onSelectEmoji = controller::onEmojiSelected,
                         onBackspace = controller::handleBackspace,
                         onClose = controller::closeOverlay
+                    )
+                    KeyboardOverlayPanel.EMOJI_SEARCH -> EmojiSearchPanel(
+                        searchQuery = state.emojiSearchQuery,
+                        searchResults = state.emojiSearchResults,
+                        mostUsedEmojis = state.mostUsedEmojis,
+                        searchLanguage = state.emojiSearchLanguage,
+                        isArabicUi = isArabicUi,
+                        palette = palette,
+                        heightDp = exactGridHeightDp,
+                        onBack = controller::closeEmojiSearchToPanel,
+                        onClear = controller::clearEmojiSearch,
+                        onSelectEmoji = controller::onEmojiSelected,
+                        onSearchKey = controller::onEmojiSearchKey
                     )
                     KeyboardOverlayPanel.CLIPBOARD -> ClipboardPanel(
                         items = state.clipboardItems,
@@ -173,6 +185,8 @@ fun KeyboardRoot(controller: ImeController) {
                         shiftState = state.shiftState,
                         showNumbersRow = prefs.showNumbersRow,
                         showKeyBorders = prefs.showKeyBorders,
+                        showKeyPressPopup = prefs.showKeyPressPopup,
+                        spacebarSwipeMode = prefs.spacebarSwipeMode,
                         smartEnterAction = state.smartEnterAction,
                         rowHeightDp = prefs.keyRowHeightDp,
                         isSplitTablet = isSplitTablet,
@@ -181,6 +195,7 @@ fun KeyboardRoot(controller: ImeController) {
                         onKeyPress = controller::onKeyPressed,
                         onCommitPopupText = controller::commitTextDirect,
                         onSpaceScrub = controller::moveCursorBy,
+                        onSpaceSwipeLanguage = controller::onSpacebarSwipeSwitchLanguage,
                         onBackspaceHoldStart = controller::startRepeatDelete,
                         onBackspaceHoldEnd = controller::stopRepeatDelete,
                         onBackspaceWordDelete = controller::deletePreviousWordWithUndo,

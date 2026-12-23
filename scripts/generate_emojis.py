@@ -326,15 +326,58 @@ ARABIC_ALIASES = {
 }
 
 
+# Explicit per-emoji Arabic & Iraqi colloquial aliases (highest priority for search)
+EXACT_EMOJI_ARABIC_ALIASES = {
+    "🫂": "حضن عناق احضان حظن ضمة احتضان تعانق مواساة",
+    "🤗": "حضن عناق مبتسم ترحيب احضان حظن دافئ",
+    "🥹": "دموع فرح تأثر كيوت لطيف رجاء عيون دامعة",
+    "🫠": "ذوبان احراج حر تعبانه يذوب",
+    "🫶": "قلب ايدين حب دعم شكر امتنان",
+    "🩷": "قلب وردي حب لطيف",
+    "🩵": "قلب سماوي ازرق فاتح حب",
+    "🩶": "قلب رمادي حب",
+    "🫨": "رجفة هزة صدمة دوخة",
+    "🫡": "تحية عسكرية حاضر تمام ابشر احترام",
+    "🫢": "احراج صدمة مفاجأة يغطي فمه",
+    "🫣": "تخفي خجل نظرة فضول",
+    "🫤": "ملل حيرة عدم اقتناع",
+    "🫥": "اختفاء شفاف غير مرئي",
+    "🫦": "عض شفاه توتر دلع",
+    "🫧": "فقاعات صابون نظافة",
+    "🪩": "ديسكو كرة حفلة لمعان",
+    "🪪": "هوية بطاقة تعريف",
+    "🪫": "بطارية فارغة شحن قليل تعبان",
+    "🪬": "خمسة خمسه كف عين حماية",
+    "🐦‍🔥": "عنقاء طائر النار فينيكس نار",
+    "🙂‍↔️": "لا هز الراس رفض",
+    "🙂‍↕️": "نعم اي هز الراس موافق",
+    "😂": "ضحك ههه دموع فرح ميت ضحك نكتة",
+    "🤣": "ضحك ههه ميت ضحك قهقهة",
+    "😭": "بكاء بجي دموع حزن صياح",
+    "❤️": "قلب احمر حب عشق غرام",
+    "🔥": "نار حريق حماس روعة شعلل",
+    "😍": "حب عيون قلوب اعجاب عشق",
+    "👍": "لايك تمام موافق ممتاز احسنت",
+    "🙏": "شكرا دعاء رجاء فدوة صلاة",
+    "✨": "لمعان بريق نجوم سحر حلو",
+    "🥺": "رجاء لطيف عيون دامعة كيوت",
+    "😊": "ابتسامة سعيد فرح خجل لطيف",
+    "😘": "بوسة قبلة حب",
+    "🇮🇶": "علم العراق بغداد الموصل البصرة اربيل عراقي",
+}
+
+
 def fetch_unicode_text() -> str:
-    req = urllib.request.Request(UNICODE_URL, headers={"User-Agent": "LahjaKey-EmojiGen/2.0"})
+    req = urllib.request.Request(UNICODE_URL, headers={"User-Agent": "LahjaKey-EmojiGen/2.1"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         return resp.read().decode("utf-8")
 
 
-def build_ar_keywords(name: str, group: str) -> str:
+def build_ar_keywords(emoji: str, name: str, group: str) -> str:
     low = name.lower()
     found = []
+    if emoji in EXACT_EMOJI_ARABIC_ALIASES:
+        found.append(EXACT_EMOJI_ARABIC_ALIASES[emoji])
     if low in ARABIC_ALIASES:
         found.append(ARABIC_ALIASES[low])
     else:
@@ -401,7 +444,7 @@ def main():
                 "emoji": emoji,
                 "name": name,
             }
-            ar_kw = build_ar_keywords(name, current_group)
+            ar_kw = build_ar_keywords(emoji, name, current_group)
             if ar_kw:
                 item["keywordsAr"] = ar_kw
             cat["items"].append(item)
@@ -457,10 +500,12 @@ def main():
 
     # Sanity assertions
     assert len(final_categories) == 9, "Expected 9 official Unicode groups"
-    assert total_base >= 1800, f"Expected >= 1800 emojis, got {total_base}"
-    all_emojis = {it["emoji"] for c in final_categories for it in c["items"]}
-    assert "🇮🇶" in all_emojis, "Missing Iraq flag!"
-    assert len(all_emojis) == total_base, "Duplicate emojis found!"
+    assert total_base >= 1850, f"Expected >= 1850 emojis, got {total_base}"
+    all_items = {it["emoji"]: it for c in final_categories for it in c["items"]}
+    assert "🇮🇶" in all_items, "Missing Iraq flag!"
+    assert "🫂" in all_items and "حضن" in all_items["🫂"].get("keywordsAr", ""), "Missing 🫂 with حضن alias!"
+    assert "🤗" in all_items and "حضن" in all_items["🤗"].get("keywordsAr", ""), "Missing 🤗 with حضن alias!"
+    assert len(all_items) == total_base, "Duplicate emojis found!"
 
 
 if __name__ == "__main__":

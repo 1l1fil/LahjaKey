@@ -140,3 +140,95 @@ interface CustomLexiconDao {
     @Query("DELETE FROM custom_lexicon")
     suspend fun deleteAll()
 }
+
+@Dao
+interface LearnedWordDao {
+
+    @Query("SELECT * FROM learned_words WHERE isConfirmed = 1 ORDER BY useCount DESC, lastUsedAt DESC")
+    fun observeConfirmed(): Flow<List<LearnedWordEntity>>
+
+    @Query("SELECT * FROM learned_words ORDER BY useCount DESC, lastUsedAt DESC")
+    suspend fun getAll(): List<LearnedWordEntity>
+
+    @Query("SELECT * FROM learned_words WHERE normalizedWord = :normalizedWord AND language = :language LIMIT 1")
+    suspend fun findByNormalized(normalizedWord: String, language: String): LearnedWordEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LearnedWordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<LearnedWordEntity>)
+
+    @Query("DELETE FROM learned_words WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM learned_words WHERE normalizedWord = :normalizedWord")
+    suspend fun deleteByNormalized(normalizedWord: String)
+
+    @Query("DELETE FROM learned_words")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface LearnedCorrectionDao {
+
+    @Query("SELECT * FROM learned_corrections ORDER BY useCount DESC, lastUsedAt DESC")
+    fun observeAll(): Flow<List<LearnedCorrectionEntity>>
+
+    @Query("SELECT * FROM learned_corrections ORDER BY useCount DESC, lastUsedAt DESC")
+    suspend fun getAll(): List<LearnedCorrectionEntity>
+
+    @Query("SELECT * FROM learned_corrections WHERE typoNormalized = :typoNormalized LIMIT 1")
+    suspend fun findByTypo(typoNormalized: String): LearnedCorrectionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LearnedCorrectionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<LearnedCorrectionEntity>)
+
+    @Query("DELETE FROM learned_corrections WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM learned_corrections WHERE typoNormalized = :typoNormalized")
+    suspend fun deleteByTypo(typoNormalized: String)
+
+    @Query("DELETE FROM learned_corrections")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface BigramDao {
+
+    @Query("SELECT * FROM bigrams ORDER BY useCount DESC")
+    suspend fun getAll(): List<BigramEntity>
+
+    @Query("SELECT * FROM bigrams WHERE prevWord = :prevWord AND nextWord = :nextWord LIMIT 1")
+    suspend fun find(prevWord: String, nextWord: String): BigramEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: BigramEntity)
+
+    @Query("DELETE FROM bigrams")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface EmojiUsageDao {
+
+    @Query("SELECT * FROM emoji_usage ORDER BY useCount DESC, lastUsedAt DESC")
+    fun observeAll(): Flow<List<EmojiUsageEntity>>
+
+    @Query("SELECT * FROM emoji_usage ORDER BY useCount DESC, lastUsedAt DESC")
+    suspend fun getAll(): List<EmojiUsageEntity>
+
+    @Query("SELECT * FROM emoji_usage WHERE emoji = :emoji LIMIT 1")
+    suspend fun find(emoji: String): EmojiUsageEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: EmojiUsageEntity)
+
+    @Query("DELETE FROM emoji_usage")
+    suspend fun deleteAll()
+}
+

@@ -241,6 +241,12 @@ fun AppearanceScreen(
             onCheckedChange = { scope.launch { container.preferencesRepository.setShowKeyBorders(it) } }
         )
         SettingToggleRow(
+            title = if (ar) "إظهار الحرف المنبثق عند الضغط" else "Key-press popup preview",
+            subtitle = if (ar) "تبقى نوافذ الضغط المطوّل (أ إ آ / 1..0 / چ پ گ ڤ) تعمل دائماً" else "Long-press variant popups always remain active",
+            checked = prefs.showKeyPressPopup,
+            onCheckedChange = { scope.launch { container.preferencesRepository.setShowKeyPressPopup(it) } }
+        )
+        SettingToggleRow(
             title = if (ar) "صف الأرقام الدائم فوق الحروف" else "Dedicated Numbers Row",
             subtitle = if (ar) "الأرقام 1..0 متوفرة دائماً كتلميحات على الصف الأول" else "Digits 1..0 are always on Row 1 hints",
             checked = prefs.showNumbersRow,

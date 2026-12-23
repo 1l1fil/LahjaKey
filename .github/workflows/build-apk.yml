@@ -65,6 +65,10 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk dist/LahjaKey.apk
           ls -lh dist/LahjaKey.apk
           unzip -l dist/LahjaKey.apk | grep "assets/"
+          unzip -l dist/LahjaKey.apk | grep -q "assets/emojis_full.json"
+          unzip -l dist/LahjaKey.apk | grep -q "assets/dictionaries/ar_freq.tsv"
+          unzip -l dist/LahjaKey.apk | grep -q "assets/dictionaries/en_freq.tsv"
+          unzip -l dist/LahjaKey.apk | grep -q "assets/dialect_lexicon/core_concepts.json"
 
       - name: Upload LahjaKey.apk artifact
         uses: actions/upload-artifact@v4

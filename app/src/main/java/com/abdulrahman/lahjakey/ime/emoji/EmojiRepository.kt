@@ -43,19 +43,14 @@ class EmojiRepository(
 
     suspend fun search(query: String): List<EmojiItem> {
         val dataset = getDataset()
-        val trimmed = query.trim().lowercase(Locale.ROOT)
-        if (trimmed.isEmpty()) return cachedFlat.ifEmpty { dataset.categories.flatMap { it.items } }
         return withContext(Dispatchers.Default) {
-            cachedFlat.filter { item ->
-                item.emoji.contains(trimmed) ||
-                    item.name.lowercase(Locale.ROOT).contains(trimmed) ||
-                    item.keywordsAr.contains(trimmed)
-            }
+            searchInDataset(dataset, query, cachedFlat)
         }
     }
 
     companion object {
         const val ASSET_PATH = "emojis_full.json"
+        const val MOST_USED_CATEGORY_ID = "most_used"
 
         private val json = Json {
             ignoreUnknownKeys = true
@@ -64,5 +59,37 @@ class EmojiRepository(
 
         fun parse(jsonString: String): EmojiDataset =
             json.decodeFromString(EmojiDataset.serializer(), jsonString)
+
+        fun normalizeArabic(input: String): String {
+            val sb = StringBuilder(input.length)
+            for (ch in input.lowercase(Locale.ROOT)) {
+                when (ch) {
+                    'أ', 'إ', 'آ', 'ٱ' -> sb.append('ا')
+                    'ة' -> sb.append('ه')
+                    'ى' -> sb.append('ي')
+                    '\u0640', in '\u064B'..'\u065F', '\u0670' -> Unit
+                    else -> sb.append(ch)
+                }
+            }
+            return sb.toString()
+        }
+
+        fun searchInDataset(
+            dataset: EmojiDataset,
+            query: String,
+            flatCache: List<EmojiItem>? = null
+        ): List<EmojiItem> {
+            val flat = if (!flatCache.isNullOrEmpty()) flatCache else dataset.categories.flatMap { it.items }
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) return flat
+            val normQuery = normalizeArabic(trimmed)
+            val lowQuery = trimmed.lowercase(Locale.ROOT)
+            return flat.filter { item ->
+                item.emoji.contains(trimmed) ||
+                    item.name.lowercase(Locale.ROOT).contains(lowQuery) ||
+                    normalizeArabic(item.keywordsAr).contains(normQuery)
+            }
+        }
     }
 }
+

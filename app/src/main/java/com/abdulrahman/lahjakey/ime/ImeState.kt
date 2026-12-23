@@ -9,16 +9,19 @@ import com.abdulrahman.lahjakey.domain.model.SmartActionType
 import com.abdulrahman.lahjakey.domain.model.ToneModifier
 import com.abdulrahman.lahjakey.domain.util.ShortcutMatch
 import com.abdulrahman.lahjakey.ime.emoji.EmojiDataset
+import com.abdulrahman.lahjakey.ime.emoji.EmojiFrecencyManager
 import com.abdulrahman.lahjakey.ime.emoji.EmojiItem
 import com.abdulrahman.lahjakey.ime.layout.KeyboardMode
 import com.abdulrahman.lahjakey.ime.layout.ShiftState
 import com.abdulrahman.lahjakey.ime.layout.SmartEnterAction
+import com.abdulrahman.lahjakey.ime.suggestion.SuggestionItem
 
 enum class KeyboardOverlayPanel {
     NONE,
     FEATURES_HUB,
     QUICK_THEME_HEIGHT,
     EMOJI,
+    EMOJI_SEARCH,
     CLIPBOARD,
     SHORTCUTS,
     DIALECT_PICKER,
@@ -62,12 +65,19 @@ data class ImeUiState(
     val quickReplies: List<String> = emptyList(),
     val canUndoAi: Boolean = false,
     val shortcutSuggestion: ShortcutMatch? = null,
-    val typingSuggestions: List<String> = listOf("السلام", "شلونك", "مرحباً"),
+    val typingSuggestions: List<SuggestionItem> = listOf(
+        SuggestionItem("شلونك"),
+        SuggestionItem("السلام", isPrimaryHighlight = true),
+        SuggestionItem("مرحباً")
+    ),
     val clipboardItems: List<ClipboardItemEntity> = emptyList(),
     val shortcuts: List<TextShortcutEntity> = emptyList(),
     val emojiDataset: EmojiDataset = EmojiDataset(version = "loading", categories = emptyList()),
+    val mostUsedEmojis: List<String> = EmojiFrecencyManager.STARTER_EMOJIS,
     val emojiSearchQuery: String = "",
+    val emojiSearchLanguage: KeyboardMode = KeyboardMode.ARABIC,
     val emojiSearchResults: List<EmojiItem> = emptyList(),
     val isVoiceListening: Boolean = false,
     val canSwitchIme: Boolean = true
 )
+

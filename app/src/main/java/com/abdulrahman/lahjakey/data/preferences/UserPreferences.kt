@@ -68,6 +68,28 @@ enum class OneHandedMode(val id: String) {
     }
 }
 
+enum class SpacebarSwipeMode(
+    val id: String,
+    val arabicLabel: String,
+    val englishLabel: String
+) {
+    SWITCH_LANGUAGE(
+        id = "switch_language",
+        arabicLabel = "تبديل اللغة السريع (العربية ↔ الإنجليزية)",
+        englishLabel = "Fast Language Switch (AR ↔ EN)"
+    ),
+    CURSOR_MOVE(
+        id = "cursor_move",
+        arabicLabel = "تحريك المؤشر (Cursor)",
+        englishLabel = "Move Cursor"
+    );
+
+    companion object {
+        fun fromId(id: String): SpacebarSwipeMode =
+            entries.firstOrNull { it.id == id } ?: SWITCH_LANGUAGE
+    }
+}
+
 @Immutable
 data class UserPreferences(
     val onboardingCompleted: Boolean = false,
@@ -81,6 +103,10 @@ data class UserPreferences(
     val unfilteredSlangMode: Boolean = true,
     val showQuickDialectBar: Boolean = false,
     val showBottomSystemStrip: Boolean = false,
+    val showKeyPressPopup: Boolean = true,
+    val autoCorrectOnSpace: Boolean = false,
+    val personalLearningEnabled: Boolean = true,
+    val spacebarSwipeMode: SpacebarSwipeMode = SpacebarSwipeMode.SWITCH_LANGUAGE,
     val modelPresetId: String = ModelPreset.GEMINI_3_5_FLASH_LITE.id,
     val customModelId: String = "",
     val heliumThinkingLevel: String = ThinkingLevel.MINIMAL.apiValue,
@@ -120,12 +146,11 @@ data class UserPreferences(
         const val MIN_ROW_HEIGHT_DP = 48
         const val MAX_ROW_HEIGHT_DP = 76
         const val DEFAULT_ROW_HEIGHT_DP = 64
-        const val MAX_RECENT_EMOJIS = 36
+        const val MAX_RECENT_EMOJIS = 48
 
         val defaultRecentEmojis: List<String> = listOf(
-            "😂", "❤️", "😊", "🙏", "👍", "🔥", "😍", "🥰",
-            "🤍", "✨", "😅", "🤣", "🎉", "🌹", "💯", "😎",
-            "🥺", "😭", "😘", "🫶", "🇮🇶", "☕", "👏", "🤝"
+            "😂", "❤️", "😭", "🫂", "🤗", "🔥", "😍", "👍", "🙏", "✨", "🥺", "😊"
         )
     }
 }
+

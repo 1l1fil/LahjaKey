@@ -28,11 +28,15 @@ import com.abdulrahman.lahjakey.domain.util.ShortcutRule
 import com.abdulrahman.lahjakey.domain.util.TextShortcutExpander
 import com.abdulrahman.lahjakey.domain.util.TextSnapshot
 import com.abdulrahman.lahjakey.domain.util.UndoStack
+import com.abdulrahman.lahjakey.ime.emoji.EmojiFrecencyManager
 import com.abdulrahman.lahjakey.ime.layout.KeySpec
 import com.abdulrahman.lahjakey.ime.layout.KeyType
 import com.abdulrahman.lahjakey.ime.layout.KeyboardMode
 import com.abdulrahman.lahjakey.ime.layout.ShiftState
 import com.abdulrahman.lahjakey.ime.layout.SmartEnterAction
+import com.abdulrahman.lahjakey.ime.suggestion.FuzzySuggestionEngine
+import com.abdulrahman.lahjakey.ime.suggestion.SuggestionItem
+import com.abdulrahman.lahjakey.ime.text.GraphemeClusterDeleter
 import com.abdulrahman.lahjakey.security.SensitiveFieldDetector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +47,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+private data class AutoCorrectRevertState(
+    val originalWord: String,
+    val correctedWord: String,
+    val trailingBoundary: String
+)
 
 class ImeController(
     private val context: Context,
@@ -64,15 +74,13 @@ class ImeController(
 
     private val undoStack = UndoStack(maxSize = 20)
     private var lastWordDeleteSnapshot: TextSnapshot? = null
+    private var lastAutoCorrectRevert: AutoCorrectRevertState? = null
     private var lastFailedOrFallbackContext: Triple<SmartActionType, ArabicDialect, ToneModifier>? = null
     private var activeAiJob: Job? = null
     private var repeatDeleteJob: Job? = null
     private var emojiSearchJob: Job? = null
+    private var suggestionJob: Job? = null
     private var lastShiftTapMs: Long = 0L
-
-    private val suggestionEngine by lazy {
-        LocalSuggestionEngine(container.localDialectEngine.vocabularyForSuggestions)
-    }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -97,7 +105,29 @@ class ImeController(
         scope.launch {
             container.database.textShortcutDao().observeAll().collect { items ->
                 _uiState.update { it.copy(shortcuts = items) }
+                container.fuzzySuggestionEngine.updateShortcutTriggers(items.map { it.trigger })
                 updateSuggestions()
+            }
+        }
+        scope.launch {
+            container.database.emojiUsageDao().observeAll().collect { usage ->
+                val ranked = EmojiFrecencyManager.rankMostUsed(usage)
+                _uiState.update { it.copy(mostUsedEmojis = ranked) }
+            }
+        }
+        scope.launch(Dispatchers.Default) {
+            container.fuzzySuggestionEngine.ensureLoaded()
+            container.personalLearningManager.refreshEngineCache()
+            updateSuggestions()
+        }
+        scope.launch {
+            container.database.learnedWordDao().observeConfirmed().collect { words ->
+                container.fuzzySuggestionEngine.updateConfirmedWords(words)
+            }
+        }
+        scope.launch {
+            container.database.learnedCorrectionDao().observeAll().collect { corrs ->
+                container.fuzzySuggestionEngine.updateCorrections(corrs)
             }
         }
         scope.launch {
@@ -273,8 +303,32 @@ class ImeController(
 
     private fun commitChar(text: String) {
         val ic = inputConnectionProvider() ?: return
-        ic.commitText(text, 1)
+        lastAutoCorrectRevert = null
+        val before = if (text.length == 1 && FuzzySuggestionEngine.isBoundaryChar(text[0])) {
+            ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        } else {
+            ""
+        }
         val state = _uiState.value
+        val isArabic = state.lastLetterMode != KeyboardMode.ENGLISH
+        if (text.length == 1 && FuzzySuggestionEngine.isBoundaryChar(text[0]) && before.isNotEmpty()) {
+            val token = FuzzySuggestionEngine.extractCurrentToken(before)
+            if (token.isNotEmpty()) {
+                val startOffset = (before.length - token.length).coerceAtLeast(0)
+                val sensitive = state.isSensitiveField
+                val learning = _preferences.value.personalLearningEnabled
+                scope.launch(Dispatchers.Default) {
+                    container.personalLearningManager.onWordCommitted(
+                        word = token,
+                        wordStartOffset = startOffset,
+                        isArabic = isArabic,
+                        isSensitiveField = sensitive,
+                        learningEnabled = learning
+                    )
+                }
+            }
+        }
+        ic.commitText(text, 1)
         if (state.mode == KeyboardMode.ENGLISH && state.shiftState == ShiftState.SHIFTED) {
             _uiState.update { it.copy(shiftState = ShiftState.OFF) }
         }
@@ -283,8 +337,11 @@ class ImeController(
 
     private fun handleSpace() {
         val ic = inputConnectionProvider() ?: return
-        val suggestion = _uiState.value.shortcutSuggestion
+        val state = _uiState.value
+        val prefs = _preferences.value
+        val suggestion = state.shortcutSuggestion
         if (suggestion != null) {
+            lastAutoCorrectRevert = null
             ic.beginBatchEdit()
             ic.deleteSurroundingText(suggestion.replaceLength, 0)
             ic.commitText(suggestion.expansion + " ", 1)
@@ -293,31 +350,97 @@ class ImeController(
             updateSuggestions()
             return
         }
+
+        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val token = FuzzySuggestionEngine.extractCurrentToken(before)
+        val isArabic = state.lastLetterMode != KeyboardMode.ENGLISH
+
+        // CRITICAL: Never auto-overwrite typed text on Space when autoCorrectOnSpace is OFF (default).
+        if (prefs.autoCorrectOnSpace && !state.isSensitiveField && token.length >= 2) {
+            val topCorrection = state.typingSuggestions.firstOrNull { it.isPrimaryHighlight && it.isCorrection }
+            if (topCorrection != null && topCorrection.word != token) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(token.length, 0)
+                ic.commitText("${topCorrection.word} ", 1)
+                ic.endBatchEdit()
+                lastAutoCorrectRevert = AutoCorrectRevertState(
+                    originalWord = token,
+                    correctedWord = topCorrection.word,
+                    trailingBoundary = " "
+                )
+                val startOffset = (before.length - token.length).coerceAtLeast(0)
+                val learning = prefs.personalLearningEnabled
+                scope.launch(Dispatchers.Default) {
+                    container.personalLearningManager.onSuggestionTapped(
+                        originalToken = token,
+                        chosenWord = topCorrection.word,
+                        wordStartOffset = startOffset,
+                        isArabic = isArabic,
+                        isSensitiveField = false,
+                        learningEnabled = learning
+                    )
+                }
+                updateSuggestions()
+                return
+            }
+        }
+
+        lastAutoCorrectRevert = null
         ic.commitText(" ", 1)
+
+        if (token.isNotEmpty() && !state.isSensitiveField && prefs.personalLearningEnabled) {
+            val startOffset = (before.length - token.length).coerceAtLeast(0)
+            scope.launch(Dispatchers.Default) {
+                container.personalLearningManager.onWordCommitted(
+                    word = token,
+                    wordStartOffset = startOffset,
+                    isArabic = isArabic,
+                    isSensitiveField = false,
+                    learningEnabled = true
+                )
+            }
+        }
         updateSuggestions()
     }
 
-    fun applyTypingSuggestion(word: String) {
+    fun applyTypingSuggestion(item: SuggestionItem) {
         val ic = inputConnectionProvider() ?: return
         performFeedback()
-        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-        val endsWithSpace = before.isEmpty() || before.last().isWhitespace()
+        lastAutoCorrectRevert = null
+        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val endsWithBoundary = before.isEmpty() || FuzzySuggestionEngine.isBoundaryChar(before.last())
+        val originalToken = if (endsWithBoundary) "" else FuzzySuggestionEngine.extractCurrentToken(before)
+
         ic.beginBatchEdit()
-        if (!endsWithSpace) {
-            val currentTokenLen = before.substringAfterLast(' ').substringAfterLast('\n').length
-            if (currentTokenLen > 0) {
-                ic.deleteSurroundingText(currentTokenLen, 0)
-            }
+        if (originalToken.isNotEmpty()) {
+            ic.deleteSurroundingText(originalToken.length, 0)
         }
-        ic.commitText("$word ", 1)
+        ic.commitText("${item.word} ", 1)
         ic.endBatchEdit()
-        updateSuggestions()
+
+        val state = _uiState.value
+        val isArabic = state.lastLetterMode != KeyboardMode.ENGLISH
+        val startOffset = (before.length - originalToken.length).coerceAtLeast(0)
+        val learning = _preferences.value.personalLearningEnabled
+        val sensitive = state.isSensitiveField
+        scope.launch(Dispatchers.Default) {
+            container.personalLearningManager.onSuggestionTapped(
+                originalToken = originalToken,
+                chosenWord = item.word,
+                wordStartOffset = startOffset,
+                isArabic = isArabic,
+                isSensitiveField = sensitive,
+                learningEnabled = learning
+            )
+            updateSuggestions()
+        }
     }
 
     fun applyShortcutSuggestion() {
         val ic = inputConnectionProvider() ?: return
         val suggestion = _uiState.value.shortcutSuggestion ?: return
         performFeedback()
+        lastAutoCorrectRevert = null
         ic.beginBatchEdit()
         ic.deleteSurroundingText(suggestion.replaceLength, 0)
         ic.commitText(suggestion.expansion + " ", 1)
@@ -329,17 +452,21 @@ class ImeController(
     private fun updateSuggestions() {
         if (_uiState.value.isSensitiveField) return
         val ic = inputConnectionProvider() ?: return
-        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-        val rules = _uiState.value.shortcuts.map { ShortcutRule(it.trigger, it.expansion) }
-        val shortcutMatch = TextShortcutExpander.findMatchBeforeCursor(before, rules)
+        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val shortcutsSnapshot = _uiState.value.shortcuts
         val isArabic = _uiState.value.lastLetterMode != KeyboardMode.ENGLISH
-        val extraWords = _uiState.value.shortcuts.map { it.trigger }
-        val suggestions = suggestionEngine.suggest(before, isArabic, extraWords)
-        _uiState.update {
-            it.copy(
-                shortcutSuggestion = shortcutMatch,
-                typingSuggestions = suggestions
-            )
+
+        suggestionJob?.cancel()
+        suggestionJob = scope.launch(Dispatchers.Default) {
+            val rules = shortcutsSnapshot.map { ShortcutRule(it.trigger, it.expansion) }
+            val shortcutMatch = TextShortcutExpander.findMatchBeforeCursor(before, rules)
+            val suggestions = container.fuzzySuggestionEngine.suggest(before, isArabic)
+            _uiState.update {
+                it.copy(
+                    shortcutSuggestion = shortcutMatch,
+                    typingSuggestions = suggestions
+                )
+            }
         }
     }
 
@@ -359,11 +486,36 @@ class ImeController(
 
     fun handleBackspace() {
         val ic = inputConnectionProvider() ?: return
+
+        // Single-tap revert if user had opted into autoCorrectOnSpace
+        val revert = lastAutoCorrectRevert
+        if (revert != null) {
+            lastAutoCorrectRevert = null
+            val expectedLen = revert.correctedWord.length + revert.trailingBoundary.length
+            val tail = ic.getTextBeforeCursor(expectedLen, 0)?.toString().orEmpty()
+            if (tail == revert.correctedWord + revert.trailingBoundary) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(expectedLen, 0)
+                ic.commitText(revert.originalWord, 1)
+                ic.endBatchEdit()
+                updateSuggestions()
+                return
+            }
+        }
+
         val selected = ic.getSelectedText(0)
         if (!selected.isNullOrEmpty()) {
             ic.commitText("", 1)
         } else {
-            ic.deleteSurroundingText(1, 0)
+            val before = ic.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+            if (before.isNotEmpty()) {
+                val deleteChars = GraphemeClusterDeleter.deleteCountBeforeCursor(before)
+                ic.deleteSurroundingText(deleteChars, 0)
+                if (!_uiState.value.isSensitiveField && _preferences.value.personalLearningEnabled) {
+                    val approxCursor = (ic.getTextBeforeCursor(80, 0)?.length ?: 0)
+                    container.personalLearningManager.onBackspacePressed(approxCursor)
+                }
+            }
         }
         updateSuggestions()
     }
@@ -386,6 +538,7 @@ class ImeController(
 
     fun deletePreviousWordWithUndo() {
         val ic = inputConnectionProvider() ?: return
+        lastAutoCorrectRevert = null
         val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
         if (before.isEmpty()) return
 
@@ -427,6 +580,8 @@ class ImeController(
     fun moveCursorBy(stepDelta: Int) {
         if (stepDelta == 0) return
         val ic = inputConnectionProvider() ?: return
+        lastAutoCorrectRevert = null
+        container.personalLearningManager.resetManualEditState()
         val before = ic.getTextBeforeCursor(2000, 0)?.toString().orEmpty()
         val after = ic.getTextAfterCursor(2000, 0)?.toString().orEmpty()
         val current = before.length
@@ -437,9 +592,41 @@ class ImeController(
         }
     }
 
+    fun onSpacebarSwipeSwitchLanguage() {
+        val next = if (_uiState.value.lastLetterMode == KeyboardMode.ENGLISH) {
+            KeyboardMode.ARABIC
+        } else {
+            KeyboardMode.ENGLISH
+        }
+        switchLetterLanguage(next)
+    }
+
+    fun toggleKeyPressPopup() {
+        performFeedback()
+        val next = !_preferences.value.showKeyPressPopup
+        scope.launch { container.preferencesRepository.setShowKeyPressPopup(next) }
+    }
+
     fun handleEnter(forceNewline: Boolean) {
         val ic = inputConnectionProvider() ?: return
         val editorInfo = editorInfoProvider()
+        lastAutoCorrectRevert = null
+        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val token = FuzzySuggestionEngine.extractCurrentToken(before)
+        if (token.isNotEmpty() && !_uiState.value.isSensitiveField && _preferences.value.personalLearningEnabled) {
+            val isArabic = _uiState.value.lastLetterMode != KeyboardMode.ENGLISH
+            val startOffset = (before.length - token.length).coerceAtLeast(0)
+            scope.launch(Dispatchers.Default) {
+                container.personalLearningManager.onWordCommitted(
+                    word = token,
+                    wordStartOffset = startOffset,
+                    isArabic = isArabic,
+                    isSensitiveField = false,
+                    learningEnabled = true
+                )
+            }
+        }
+
         if (forceNewline || _uiState.value.smartEnterAction == SmartEnterAction.NEWLINE) {
             ic.commitText("\n", 1)
             updateSuggestions()
@@ -460,11 +647,15 @@ class ImeController(
     fun toggleOverlay(panel: KeyboardOverlayPanel) {
         performFeedback()
         _uiState.update {
-            val next = if (it.overlayPanel == panel) KeyboardOverlayPanel.NONE else panel
+            val next = if (it.overlayPanel == panel || (panel == KeyboardOverlayPanel.EMOJI && it.overlayPanel == KeyboardOverlayPanel.EMOJI_SEARCH)) {
+                KeyboardOverlayPanel.NONE
+            } else {
+                panel
+            }
             it.copy(
                 overlayPanel = next,
-                emojiSearchQuery = if (next == KeyboardOverlayPanel.EMOJI) it.emojiSearchQuery else "",
-                emojiSearchResults = if (next == KeyboardOverlayPanel.EMOJI) it.emojiSearchResults else emptyList()
+                emojiSearchQuery = if (next == KeyboardOverlayPanel.EMOJI_SEARCH) it.emojiSearchQuery else "",
+                emojiSearchResults = if (next == KeyboardOverlayPanel.EMOJI_SEARCH) it.emojiSearchResults else emptyList()
             )
         }
     }
@@ -475,7 +666,69 @@ class ImeController(
     }
 
     fun closeOverlay() {
-        _uiState.update { it.copy(overlayPanel = KeyboardOverlayPanel.NONE) }
+        _uiState.update {
+            it.copy(
+                overlayPanel = KeyboardOverlayPanel.NONE,
+                emojiSearchQuery = "",
+                emojiSearchResults = emptyList()
+            )
+        }
+    }
+
+    /** Enters Gboard-style inline emoji search editing internal query (never sends search text to host app). */
+    fun openEmojiSearch() {
+        performFeedback()
+        _uiState.update {
+            it.copy(
+                overlayPanel = KeyboardOverlayPanel.EMOJI_SEARCH,
+                emojiSearchQuery = "",
+                emojiSearchResults = emptyList(),
+                emojiSearchLanguage = it.lastLetterMode
+            )
+        }
+    }
+
+    fun closeEmojiSearchToPanel() {
+        performFeedback()
+        _uiState.update {
+            it.copy(
+                overlayPanel = KeyboardOverlayPanel.EMOJI,
+                emojiSearchQuery = "",
+                emojiSearchResults = emptyList()
+            )
+        }
+    }
+
+    fun clearEmojiSearch() {
+        performFeedback()
+        updateEmojiSearch("")
+    }
+
+    fun onEmojiSearchKey(key: KeySpec) {
+        performFeedback(isSpecial = key.type != KeyType.CHAR && key.type != KeyType.SPACE)
+        when (key.type) {
+            KeyType.CHAR -> updateEmojiSearch(_uiState.value.emojiSearchQuery + key.output)
+            KeyType.SPACE -> updateEmojiSearch(_uiState.value.emojiSearchQuery + " ")
+            KeyType.BACKSPACE -> {
+                val cur = _uiState.value.emojiSearchQuery
+                if (cur.isNotEmpty()) {
+                    val count = GraphemeClusterDeleter.deleteCountBeforeCursor(cur)
+                    updateEmojiSearch(cur.dropLast(count))
+                }
+            }
+            KeyType.LANGUAGE_SWITCH -> {
+                _uiState.update {
+                    val next = if (it.emojiSearchLanguage == KeyboardMode.ENGLISH) {
+                        KeyboardMode.ARABIC
+                    } else {
+                        KeyboardMode.ENGLISH
+                    }
+                    it.copy(emojiSearchLanguage = next)
+                }
+            }
+            KeyType.ENTER -> closeOverlay()
+            else -> Unit
+        }
     }
 
     fun updateEmojiSearch(query: String) {
@@ -485,8 +738,8 @@ class ImeController(
             _uiState.update { it.copy(emojiSearchResults = emptyList()) }
             return
         }
-        emojiSearchJob = scope.launch {
-            delay(80L)
+        emojiSearchJob = scope.launch(Dispatchers.Default) {
+            delay(40L)
             val results = container.emojiRepository.search(query)
             _uiState.update { it.copy(emojiSearchResults = results) }
         }
@@ -495,6 +748,7 @@ class ImeController(
     fun onEmojiSelected(emoji: String) {
         commitTextDirect(emoji)
         scope.launch {
+            EmojiFrecencyManager.recordUsage(container.database.emojiUsageDao(), emoji)
             container.preferencesRepository.recordRecentEmoji(emoji)
         }
     }

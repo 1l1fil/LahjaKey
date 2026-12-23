@@ -58,6 +58,7 @@ import com.abdulrahman.lahjakey.domain.model.ArabicDialect
 import com.abdulrahman.lahjakey.domain.model.ResultSource
 import com.abdulrahman.lahjakey.ime.ImeUiState
 import com.abdulrahman.lahjakey.ime.KeyboardOverlayPanel
+import com.abdulrahman.lahjakey.ime.suggestion.SuggestionItem
 import com.abdulrahman.lahjakey.ui.theme.IbmPlexSansArabic
 import com.abdulrahman.lahjakey.ui.theme.KeyboardPalette
 
@@ -75,7 +76,7 @@ fun AiToolbarStrip(
     palette: KeyboardPalette,
     onToggleFeaturesHub: () -> Unit,
     onSelectDialect: (ArabicDialect) -> Unit,
-    onApplyTypingSuggestion: (String) -> Unit,
+    onApplyTypingSuggestion: (SuggestionItem) -> Unit,
     onApplyShortcutSuggestion: () -> Unit,
     onUndoAi: () -> Unit,
     onCancelAi: () -> Unit,
@@ -397,19 +398,26 @@ fun AiToolbarStrip(
                                                 .background(palette.divider)
                                         )
                                     }
+                                    val isPrimary = suggestion.isPrimaryHighlight
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxHeight()
+                                            .padding(horizontal = 2.dp, vertical = 5.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                if (isPrimary) palette.accentSoft.copy(alpha = 0.55f)
+                                                else Color.Transparent
+                                            )
                                             .clickable { onApplyTypingSuggestion(suggestion) }
                                             .padding(horizontal = 4.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = suggestion,
-                                            color = if (idx == 1) palette.keyText else palette.keyHintText,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (idx == 1) FontWeight.Medium else FontWeight.Normal,
+                                            text = suggestion.word,
+                                            color = if (isPrimary) palette.keyText else palette.keyHintText,
+                                            fontSize = if (isPrimary) 14.sp else 13.sp,
+                                            fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Normal,
                                             fontFamily = IbmPlexSansArabic,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,

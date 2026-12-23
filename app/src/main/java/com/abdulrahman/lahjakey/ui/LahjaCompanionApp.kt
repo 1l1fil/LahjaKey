@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -39,6 +40,7 @@ import com.abdulrahman.lahjakey.ui.localization.stringsFor
 import com.abdulrahman.lahjakey.ui.screens.AppearanceScreen
 import com.abdulrahman.lahjakey.ui.screens.DialectsShortcutsScreen
 import com.abdulrahman.lahjakey.ui.screens.OnboardingScreen
+import com.abdulrahman.lahjakey.ui.screens.PersonalDictionaryScreen
 import com.abdulrahman.lahjakey.ui.screens.PlaygroundScreen
 import com.abdulrahman.lahjakey.ui.screens.SettingsScreen
 import com.abdulrahman.lahjakey.ui.theme.LahjaTheme
@@ -56,7 +58,12 @@ fun LahjaCompanionApp(container: AppContainer) {
     val strings = remember(prefs.appLanguage) { stringsFor(prefs.appLanguage) }
     val layoutDirection = if (prefs.appLanguage == AppLanguage.ARABIC) LayoutDirection.Rtl else LayoutDirection.Ltr
     var forceOnboarding by remember { mutableStateOf(false) }
+    var showPersonalDictionary by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(CompanionTab.PLAYGROUND) }
+
+    BackHandler(enabled = showPersonalDictionary) {
+        showPersonalDictionary = false
+    }
 
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val isLargeScreen = screenWidthDp >= 600
@@ -87,15 +94,24 @@ fun LahjaCompanionApp(container: AppContainer) {
 
                 val screenContent: @Composable (Modifier) -> Unit = { modifier ->
                     Box(modifier = modifier) {
-                        when (activeTab) {
-                            CompanionTab.PLAYGROUND -> PlaygroundScreen(container = container, prefs = prefs)
-                            CompanionTab.DIALECTS -> DialectsShortcutsScreen(container = container, prefs = prefs)
-                            CompanionTab.APPEARANCE -> AppearanceScreen(container = container, prefs = prefs)
-                            CompanionTab.SETTINGS -> SettingsScreen(
+                        if (showPersonalDictionary && activeTab == CompanionTab.SETTINGS) {
+                            PersonalDictionaryScreen(
                                 container = container,
                                 prefs = prefs,
-                                onOpenOnboarding = { forceOnboarding = true }
+                                onBack = { showPersonalDictionary = false }
                             )
+                        } else {
+                            when (activeTab) {
+                                CompanionTab.PLAYGROUND -> PlaygroundScreen(container = container, prefs = prefs)
+                                CompanionTab.DIALECTS -> DialectsShortcutsScreen(container = container, prefs = prefs)
+                                CompanionTab.APPEARANCE -> AppearanceScreen(container = container, prefs = prefs)
+                                CompanionTab.SETTINGS -> SettingsScreen(
+                                    container = container,
+                                    prefs = prefs,
+                                    onOpenOnboarding = { forceOnboarding = true },
+                                    onOpenPersonalDictionary = { showPersonalDictionary = true }
+                                )
+                            }
                         }
                     }
                 }
