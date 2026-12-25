@@ -67,7 +67,7 @@ class LahjaInputMethodService :
 
     private val primaryClipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
         if (::controller.isInitialized) {
-            controller.captureClipboardIfSafe()
+            controller.captureClipboardIfSafe(fromListener = true)
         }
     }
 

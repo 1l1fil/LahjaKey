@@ -273,13 +273,6 @@ fun PlaygroundScreen(
                 Text(if (ar) "تدقيق" else "Fix", maxLines = 1)
             }
             OutlinedButton(
-                onClick = { runAction(SmartActionType.ARABIZI_TO_ARABIC) },
-                enabled = !isLoading,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(if (ar) "عربيزي" else "Arabizi", maxLines = 1)
-            }
-            OutlinedButton(
                 onClick = { runAction(SmartActionType.TRANSLATE_AR_EN) },
                 enabled = !isLoading,
                 modifier = Modifier.weight(1f)

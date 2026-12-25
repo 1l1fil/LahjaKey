@@ -128,3 +128,47 @@ data class EmojiUsageEntity(
     val lastUsedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "context_ngrams",
+    primaryKeys = ["contextKey", "nextToken"],
+    indices = [
+        Index(value = ["contextKey", "count"])
+    ]
+)
+data class ContextNgramEntity(
+    val contextKey: String,
+    val nextToken: String,
+    val isPhrase: Boolean = false,
+    val count: Int = 1,
+    val lastUsedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "topic_contexts",
+    primaryKeys = ["topicWord", "targetWord"],
+    indices = [
+        Index(value = ["topicWord", "count"])
+    ]
+)
+data class TopicContextEntity(
+    val topicWord: String,
+    val targetWord: String,
+    val count: Int = 1,
+    val lastUsedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "learned_emoji_associations",
+    primaryKeys = ["triggerNorm", "emoji"],
+    indices = [
+        Index(value = ["triggerNorm", "count"])
+    ]
+)
+data class LearnedEmojiAssociationEntity(
+    val triggerNorm: String,
+    val emoji: String,
+    val count: Int = 1,
+    val lastUsedAt: Long = System.currentTimeMillis()
+)
+
+

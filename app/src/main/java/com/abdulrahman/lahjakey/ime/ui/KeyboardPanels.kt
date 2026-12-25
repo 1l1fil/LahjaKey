@@ -22,8 +22,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -31,10 +33,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.PushPin
@@ -45,8 +50,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Spellcheck
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.TextFields
-import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -79,12 +84,17 @@ import androidx.emoji2.text.EmojiCompat
 import com.abdulrahman.lahjakey.data.local.ClipboardItemEntity
 import com.abdulrahman.lahjakey.data.local.TextShortcutEntity
 import com.abdulrahman.lahjakey.data.preferences.ConversionMode
+import com.abdulrahman.lahjakey.data.preferences.KeyboardSoundProfile
 import com.abdulrahman.lahjakey.data.preferences.KeyboardThemeId
 import com.abdulrahman.lahjakey.data.preferences.UserPreferences
 import com.abdulrahman.lahjakey.domain.model.ArabicDialect
 import com.abdulrahman.lahjakey.domain.model.SmartActionType
 import com.abdulrahman.lahjakey.domain.model.ToneModifier
+import com.abdulrahman.lahjakey.domain.model.TranslationDirection
 import com.abdulrahman.lahjakey.ime.KeyboardOverlayPanel
+import com.abdulrahman.lahjakey.ime.SmartReplyEditField
+import com.abdulrahman.lahjakey.ime.SmartReplyStudioState
+import com.abdulrahman.lahjakey.ime.TranslatorPanelState
 import com.abdulrahman.lahjakey.ime.emoji.EmojiDataset
 import com.abdulrahman.lahjakey.ime.emoji.EmojiItem
 import com.abdulrahman.lahjakey.ime.emoji.EmojiRepository
@@ -104,7 +114,7 @@ private data class HubTile(
     val onClick: () -> Unit
 )
 
-/** 12-tile Features Hub opened from the 4-squares icon (⊞) at exact keyboard height. */
+/** Features Hub opened from the 4-squares icon (⊞) at exact keyboard height. */
 @Composable
 fun FeaturesHubPanel(
     prefs: UserPreferences,
@@ -113,11 +123,13 @@ fun FeaturesHubPanel(
     heightDp: Int,
     onOpenPanel: (KeyboardOverlayPanel) -> Unit,
     onTriggerAction: (SmartActionType) -> Unit,
-    onTriggerQuickReplies: () -> Unit,
+    onOpenSmartReplyStudio: () -> Unit,
+    onOpenTranslator: () -> Unit,
     onToggleDiacritics: () -> Unit,
     onCycleConversionMode: () -> Unit,
     onCycleOneHanded: () -> Unit,
     onToggleKeyPressPopup: () -> Unit,
+    onCycleSoundProfile: () -> Unit,
     onOpenSettings: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -126,22 +138,24 @@ fun FeaturesHubPanel(
         ConversionMode.LOCAL_ONLY -> if (isArabicUi) "محلي فقط" else "Local"
         ConversionMode.API_ONLY -> if (isArabicUi) "API فقط" else "API"
     }
+    val soundLabel = if (prefs.soundProfile == KeyboardSoundProfile.SILENT) {
+        if (isArabicUi) "صوت: صامت" else "Sound: Off"
+    } else {
+        if (isArabicUi) prefs.soundProfile.arabicLabel else prefs.soundProfile.englishLabel
+    }
 
     val tiles = listOf(
         HubTile("dialects", Icons.Rounded.AutoAwesome, if (isArabicUi) "تحويل اللهجات" else "Dialects", active = true) {
             onOpenPanel(KeyboardOverlayPanel.DIALECT_PICKER)
         },
-        HubTile("quick_replies", Icons.Rounded.Quickreply, if (isArabicUi) "ردود سريعة" else "Quick Reply") {
-            onTriggerQuickReplies()
+        HubTile("smart_reply", Icons.Rounded.Quickreply, if (isArabicUi) "الرد الذكي" else "Smart Reply") {
+            onOpenSmartReplyStudio()
         },
         HubTile("spell_fix", Icons.Rounded.Spellcheck, if (isArabicUi) "تصحيح إملائي" else "Spell Fix") {
             onTriggerAction(SmartActionType.FIX_SPELLING_GRAMMAR)
         },
-        HubTile("arabizi", Icons.Rounded.Translate, if (isArabicUi) "عربيزي ← عربي" else "Arabizi") {
-            onTriggerAction(SmartActionType.ARABIZI_TO_ARABIC)
-        },
-        HubTile("ar_en", Icons.Rounded.SyncAlt, if (isArabicUi) "ترجمة AR↔EN" else "AR↔EN") {
-            onTriggerAction(SmartActionType.TRANSLATE_AR_EN)
+        HubTile("translator", Icons.Rounded.SyncAlt, if (isArabicUi) "ترجمة فورية" else "Translator") {
+            onOpenTranslator()
         },
         HubTile("tashkeel", Icons.Rounded.TextFields, if (isArabicUi) "تشكيل تلقائي" else "Tashkeel", active = prefs.autoDiacritics) {
             onToggleDiacritics()
@@ -160,6 +174,9 @@ fun FeaturesHubPanel(
         },
         HubTile("key_popup", Icons.Rounded.ChatBubbleOutline, if (isArabicUi) "الحرف المنبثق" else "Key Popup", active = prefs.showKeyPressPopup) {
             onToggleKeyPressPopup()
+        },
+        HubTile("sound_profile", Icons.Rounded.GraphicEq, soundLabel, active = prefs.soundProfile != KeyboardSoundProfile.SILENT) {
+            onCycleSoundProfile()
         },
         HubTile("theme_height", Icons.Rounded.Palette, if (isArabicUi) "المظهر والارتفاع" else "Theme/Height") {
             onOpenPanel(KeyboardOverlayPanel.QUICK_THEME_HEIGHT)
@@ -557,20 +574,6 @@ fun EmojiSearchPanel(
         if (searchQuery.isBlank()) mostUsedEmojis
         else searchResults.map { it.emoji }
     }
-    val isArabicSearch = searchLanguage != KeyboardMode.ENGLISH
-    val compactRows = remember(searchLanguage) {
-        val base = if (isArabicSearch) KeyboardLayouts.arabicRows else KeyboardLayouts.englishRowsLower
-        listOf(
-            base[0],
-            base[1],
-            base[2],
-            listOf(
-                KeySpec("es_lang", if (isArabicSearch) "EN" else "ع", "", type = KeyType.LANGUAGE_SWITCH, weight = 1.6f, isCapsule = true),
-                KeySpec("es_space", if (isArabicSearch) "مسافة" else "Space", " ", type = KeyType.SPACE, weight = 5.2f),
-                KeySpec("es_done", "↵", "\n", type = KeyType.ENTER, weight = 1.8f, isCapsule = true)
-            )
-        )
-    }
 
     val topBarHeight = 38
     val stripHeight = 46
@@ -690,57 +693,93 @@ fun EmojiSearchPanel(
         }
 
         // Bottom compact inline Arabic/English QWERTY wired strictly to emojiSearchQuery
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                compactRows.forEach { row ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        row.forEach { spec ->
-                            val isEnter = spec.type == KeyType.ENTER
-                            val isSpecial = spec.type != KeyType.CHAR && spec.type != KeyType.SPACE
-                            val bg = when {
-                                spec.isBorderlessIcon -> Color.Transparent
-                                isEnter -> palette.accent
-                                isSpecial -> palette.specialKeySurface
-                                else -> palette.keySurface
-                            }
-                            val fg = if (isEnter) palette.onAccent else palette.keyText
-                            Box(
-                                modifier = Modifier
-                                    .weight(spec.weight)
-                                    .height(miniKeyHeightDp.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(bg)
-                                    .clickable { onSearchKey(spec) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (spec.type == KeyType.BACKSPACE) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.Backspace,
-                                        contentDescription = "Backspace",
-                                        tint = fg,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                } else {
-                                    Text(
-                                        text = if (isEnter) (if (isArabicUi) "تم" else "Done") else spec.label,
-                                        color = fg,
-                                        fontSize = if (spec.type == KeyType.SPACE || isEnter || isSpecial) 12.sp else 16.sp,
-                                        fontWeight = if (isEnter) FontWeight.Bold else FontWeight.Normal,
-                                        fontFamily = IbmPlexSansArabic,
-                                        maxLines = 1
-                                    )
-                                }
+        CompactInlineKeyboard(
+            language = searchLanguage,
+            isArabicUi = isArabicUi,
+            doneLabel = if (isArabicUi) "تم" else "Done",
+            palette = palette,
+            miniKeyHeightDp = miniKeyHeightDp,
+            onKey = onSearchKey,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        )
+    }
+}
+
+@Composable
+internal fun CompactInlineKeyboard(
+    language: KeyboardMode,
+    isArabicUi: Boolean,
+    doneLabel: String,
+    palette: KeyboardPalette,
+    miniKeyHeightDp: Float,
+    onKey: (KeySpec) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isArabic = language != KeyboardMode.ENGLISH
+    val compactRows = remember(language) {
+        val base = if (isArabic) KeyboardLayouts.arabicRows else KeyboardLayouts.englishRowsLower
+        listOf(
+            base[0],
+            base[1],
+            base[2],
+            listOf(
+                KeySpec("ci_lang", if (isArabic) "EN" else "ع", "", type = KeyType.LANGUAGE_SWITCH, weight = 1.6f, isCapsule = true),
+                KeySpec("ci_space", if (isArabic) "مسافة" else "Space", " ", type = KeyType.SPACE, weight = 5.2f),
+                KeySpec("ci_done", "↵", "\n", type = KeyType.ENTER, weight = 1.8f, isCapsule = true)
+            )
+        )
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            compactRows.forEach { row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    row.forEach { spec ->
+                        val isEnter = spec.type == KeyType.ENTER
+                        val isSpecial = spec.type != KeyType.CHAR && spec.type != KeyType.SPACE
+                        val bg = when {
+                            spec.isBorderlessIcon -> Color.Transparent
+                            isEnter -> palette.accent
+                            isSpecial -> palette.specialKeySurface
+                            else -> palette.keySurface
+                        }
+                        val fg = if (isEnter) palette.onAccent else palette.keyText
+                        Box(
+                            modifier = Modifier
+                                .weight(spec.weight)
+                                .height(miniKeyHeightDp.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(bg)
+                                .clickable { onKey(spec) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (spec.type == KeyType.BACKSPACE) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.Backspace,
+                                    contentDescription = if (isArabicUi) "حذف" else "Backspace",
+                                    tint = fg,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = if (isEnter) doneLabel else spec.label,
+                                    color = fg,
+                                    fontSize = if (spec.type == KeyType.SPACE || isEnter || isSpecial) 12.sp else 16.sp,
+                                    fontWeight = if (isEnter) FontWeight.Bold else FontWeight.Normal,
+                                    fontFamily = IbmPlexSansArabic,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -828,15 +867,25 @@ fun ClipboardPanel(
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = clip.text,
-                            color = palette.keyText,
-                            fontSize = 13.sp,
-                            fontFamily = IbmPlexSansArabic,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = clip.text,
+                                color = palette.keyText,
+                                fontSize = 12.5.sp,
+                                fontFamily = IbmPlexSansArabic,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (clip.text.length > 120) {
+                                Text(
+                                    text = if (isArabicUi) "${clip.text.length} حرف" else "${clip.text.length} chars",
+                                    color = palette.accent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFamily = IbmPlexSansArabic
+                                )
+                            }
+                        }
                         IconButton(onClick = { onTogglePin(clip) }, modifier = Modifier.size(28.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.PushPin,
@@ -1076,6 +1125,642 @@ private fun PanelHeader(
             Spacer(modifier = Modifier.width(2.dp))
             IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Rounded.Close, "Close", tint = palette.keyHintText, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+private val SMART_REPLY_CHIPS_AR = listOf(
+    "رد لطيف",
+    "اعتذار بأدب",
+    "رفض بذوق",
+    "مزح وعفوية",
+    "موافقة سريعة",
+    "رومانسي"
+)
+
+private val SMART_REPLY_CHIPS_EN = listOf(
+    "Friendly",
+    "Polite apology",
+    "Gentle decline",
+    "Playful joke",
+    "Quick yes",
+    "Romantic"
+)
+
+/** Revamped Smart Custom Reply Studio inside exact keyboard height with inline mini-keyboard. */
+@Composable
+fun SmartReplyStudioPanel(
+    studio: SmartReplyStudioState,
+    isArabicUi: Boolean,
+    palette: KeyboardPalette,
+    heightDp: Int,
+    onPasteIncoming: () -> Unit,
+    onEditField: (SmartReplyEditField?) -> Unit,
+    onInlineKey: (KeySpec) -> Unit,
+    onSelectDialect: (ArabicDialect) -> Unit,
+    onApplyQuickChip: (String) -> Unit,
+    onGenerate: () -> Unit,
+    onInsertReply: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    var showDialectRow by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp.dp)
+            .background(palette.background)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (studio.activeField != null) {
+            val isIncoming = studio.activeField == SmartReplyEditField.INCOMING
+            val value = if (isIncoming) studio.incomingMessage else studio.instruction
+            val placeholder = if (isIncoming) {
+                if (isArabicUi) "الرسالة الواردة..." else "Incoming message..."
+            } else {
+                if (isArabicUi) "كيف أرد عليه؟" else "How should I reply?"
+            }
+            val topBarH = 40
+            val miniKeyH = ((heightDp - topBarH - 14) / 4f).coerceIn(32f, 46f)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(topBarH.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.keySurface)
+                    .border(0.8.dp, palette.accent.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = if (value.isEmpty()) placeholder else "$value|",
+                    color = if (value.isEmpty()) palette.keyHintText else palette.keyText,
+                    fontSize = 12.5.sp,
+                    fontFamily = IbmPlexSansArabic,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.accent)
+                        .clickable { onEditField(null) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(Icons.Rounded.Check, null, tint = palette.onAccent, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = if (isArabicUi) "تم" else "Done",
+                        color = palette.onAccent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = IbmPlexSansArabic
+                    )
+                }
+            }
+            CompactInlineKeyboard(
+                language = studio.inlineLanguage,
+                isArabicUi = isArabicUi,
+                doneLabel = if (isArabicUi) "تم" else "Done",
+                palette = palette,
+                miniKeyHeightDp = miniKeyH,
+                onKey = onInlineKey,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+            return@Column
+        }
+
+        PanelHeader(
+            title = if (isArabicUi) "الرد الذكي الموجّه" else "Smart Reply Studio",
+            palette = palette,
+            trailingAction = {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.accentSoft)
+                        .clickable { showDialectRow = !showDialectRow }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isArabicUi) studio.dialect.shortBadge else studio.dialect.englishName,
+                        color = palette.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = IbmPlexSansArabic,
+                        maxLines = 1
+                    )
+                }
+            },
+            onClose = onClose
+        )
+
+        if (showDialectRow) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                items(items = ArabicDialect.entries, key = { it.id }) { dialect ->
+                    val selected = dialect == studio.dialect
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) palette.accent else palette.keySurface)
+                            .clickable {
+                                onSelectDialect(dialect)
+                                showDialectRow = false
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (isArabicUi) dialect.arabicName else dialect.englishName,
+                            color = if (selected) palette.onAccent else palette.keyText,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            fontFamily = IbmPlexSansArabic
+                        )
+                    }
+                }
+            }
+        }
+
+        // Incoming message box + 1-tap paste button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.keySurface)
+                    .border(0.6.dp, palette.keyBorder, RoundedCornerShape(10.dp))
+                    .clickable { onEditField(SmartReplyEditField.INCOMING) }
+                    .padding(horizontal = 9.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = studio.incomingMessage.ifBlank {
+                        if (isArabicUi) "اضغط للصق أو كتابة الرسالة الواردة..." else "Tap to type or paste message..."
+                    },
+                    color = if (studio.incomingMessage.isBlank()) palette.keyHintText else palette.keyText,
+                    fontSize = 11.5.sp,
+                    fontFamily = IbmPlexSansArabic,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.chipSurface)
+                    .clickable(onClick = onPasteIncoming)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Rounded.ContentPaste, null, tint = palette.accent, modifier = Modifier.size(14.dp))
+                Text(
+                    text = if (isArabicUi) "لصق" else "Paste",
+                    color = palette.keyText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = IbmPlexSansArabic
+                )
+            }
+        }
+
+        // Instruction input + quick chips
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.keySurface)
+                .border(0.6.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .clickable { onEditField(SmartReplyEditField.INSTRUCTION) }
+                .padding(horizontal = 9.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = studio.instruction.ifBlank {
+                    if (isArabicUi) "كيف أرد عليه؟ (مثلاً: اعتذر بأدب أو امزح وياه...)" else "How should I reply?"
+                },
+                color = if (studio.instruction.isBlank()) palette.keyHintText else palette.keyText,
+                fontSize = 11.5.sp,
+                fontFamily = IbmPlexSansArabic,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        val chips = if (isArabicUi) SMART_REPLY_CHIPS_AR else SMART_REPLY_CHIPS_EN
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            items(items = chips, key = { it }) { chip ->
+                val selected = studio.instruction == chip
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) palette.accentSoft else palette.chipSurface)
+                        .border(0.6.dp, if (selected) palette.accent else Color.Transparent, RoundedCornerShape(12.dp))
+                        .clickable { onApplyQuickChip(chip) }
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = chip,
+                        color = if (selected) palette.accent else palette.keyText,
+                        fontSize = 11.sp,
+                        fontFamily = IbmPlexSansArabic
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(palette.accent)
+                    .clickable(enabled = !studio.isLoading, onClick = onGenerate)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (studio.isLoading) {
+                    CircularProgressIndicator(
+                        color = palette.onAccent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Text(
+                        text = if (isArabicUi) "توليد الرد" else "Generate Replies",
+                        color = palette.onAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = IbmPlexSansArabic
+                    )
+                }
+            }
+            if (!studio.error.isNullOrBlank()) {
+                Text(
+                    text = studio.error,
+                    color = palette.danger,
+                    fontSize = 11.sp,
+                    fontFamily = IbmPlexSansArabic,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        if (studio.results.isNotEmpty()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items(items = studio.results, key = { it }) { reply ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.accentSoft.copy(alpha = 0.6f))
+                            .border(0.6.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .clickable { onInsertReply(reply) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = reply,
+                            color = palette.keyText,
+                            fontSize = 12.sp,
+                            fontFamily = IbmPlexSansArabic,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** True bidirectional Translator Panel (AUTO default / AR->EN / EN->AR + Paste & Read long paragraphs). */
+@Composable
+fun TranslatorPanel(
+    translator: TranslatorPanelState,
+    isArabicUi: Boolean,
+    palette: KeyboardPalette,
+    heightDp: Int,
+    onSelectDirection: (TranslationDirection) -> Unit,
+    onTranslateHost: () -> Unit,
+    onPasteAndTranslate: () -> Unit,
+    onSetEditing: (Boolean) -> Unit,
+    onInlineKey: (KeySpec) -> Unit,
+    onCopyResult: () -> Unit,
+    onInsertResult: () -> Unit,
+    onReplaceHost: () -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp.dp)
+            .background(palette.background)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (translator.isEditingInput) {
+            val topBarH = 40
+            val miniKeyH = ((heightDp - topBarH - 14) / 4f).coerceIn(32f, 46f)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(topBarH.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.keySurface)
+                    .border(0.8.dp, palette.accent.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = translator.inputText.ifBlank {
+                        if (isArabicUi) "اكتب النص للترجمة..." else "Type text to translate..."
+                    }.let { if (translator.inputText.isNotEmpty()) "$it|" else it },
+                    color = if (translator.inputText.isEmpty()) palette.keyHintText else palette.keyText,
+                    fontSize = 12.5.sp,
+                    fontFamily = IbmPlexSansArabic,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.accent)
+                        .clickable { onSetEditing(false) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(Icons.Rounded.Check, null, tint = palette.onAccent, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = if (isArabicUi) "ترجمة" else "Go",
+                        color = palette.onAccent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = IbmPlexSansArabic
+                    )
+                }
+            }
+            CompactInlineKeyboard(
+                language = translator.inlineLanguage,
+                isArabicUi = isArabicUi,
+                doneLabel = if (isArabicUi) "ترجمة" else "Go",
+                palette = palette,
+                miniKeyHeightDp = miniKeyH,
+                onKey = onInlineKey,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+            return@Column
+        }
+
+        PanelHeader(
+            title = if (isArabicUi) "ترجمة فورية (عربي ↔ إنجليزي)" else "Instant Translator (AR ↔ EN)",
+            palette = palette,
+            onClose = onClose
+        )
+
+        // Direction mode chips
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            TranslationDirection.entries.forEach { dir ->
+                val selected = dir == translator.direction
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) palette.accent else palette.chipSurface)
+                        .clickable { onSelectDirection(dir) }
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isArabicUi) dir.arabicLabel else dir.englishLabel,
+                        color = if (selected) palette.onAccent else palette.keyText,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        fontFamily = IbmPlexSansArabic,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Action row: Translate host / Paste & Read / Edit inline
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(palette.keySurface)
+                    .clickable(onClick = onTranslateHost)
+                    .padding(vertical = 6.dp, horizontal = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isArabicUi) "ترجمة ما كتبته" else "Host Text",
+                    color = palette.keyText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = IbmPlexSansArabic,
+                    maxLines = 1
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1.3f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(palette.accentSoft)
+                    .clickable(onClick = onPasteAndTranslate)
+                    .padding(vertical = 6.dp, horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Rounded.ContentPaste, null, tint = palette.accent, modifier = Modifier.size(13.dp))
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = if (isArabicUi) "لصق وترجمة واردة" else "Paste & Read",
+                    color = palette.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = IbmPlexSansArabic,
+                    maxLines = 1
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(palette.chipSurface)
+                    .clickable { onSetEditing(true) }
+                    .padding(vertical = 6.dp, horizontal = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isArabicUi) "تعديل" else "Edit",
+                    color = palette.keyText,
+                    fontSize = 11.sp,
+                    fontFamily = IbmPlexSansArabic
+                )
+            }
+        }
+
+        // Scrollable result / input card for long paragraphs
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.keySurface)
+                .border(0.6.dp, palette.keyBorder, RoundedCornerShape(12.dp))
+                .padding(10.dp)
+        ) {
+            when {
+                translator.isLoading -> {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = palette.accent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (isArabicUi) "جاري الترجمة..." else "Translating...",
+                            color = palette.keyHintText,
+                            fontSize = 12.sp,
+                            fontFamily = IbmPlexSansArabic
+                        )
+                    }
+                }
+                !translator.error.isNullOrBlank() -> {
+                    Text(
+                        text = translator.error,
+                        color = palette.danger,
+                        fontSize = 12.sp,
+                        fontFamily = IbmPlexSansArabic,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+                translator.resultText.isNotBlank() -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = translator.resultText,
+                            color = palette.keyText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = IbmPlexSansArabic
+                        )
+                    }
+                }
+                else -> {
+                    Text(
+                        text = translator.inputText.ifBlank {
+                            if (isArabicUi) "اضغط «لصق وترجمة واردة» لفهم أي رسالة إنجليزية فوراً، أو «ترجمة ما كتبته» لترجمة رسالتك."
+                            else "Tap 'Paste & Read' to translate an incoming message, or 'Host Text' for your draft."
+                        },
+                        color = palette.keyHintText,
+                        fontSize = 12.sp,
+                        fontFamily = IbmPlexSansArabic,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+            }
+        }
+
+        if (translator.resultText.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.chipSurface)
+                        .clickable(onClick = onCopyResult)
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, null, tint = palette.keyText, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (isArabicUi) "نسخ" else "Copy",
+                        color = palette.keyText,
+                        fontSize = 11.5.sp,
+                        fontFamily = IbmPlexSansArabic
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.accentSoft)
+                        .clickable(onClick = onInsertResult)
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isArabicUi) "إدراج في المحادثة" else "Insert",
+                        color = palette.accent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = IbmPlexSansArabic
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.accent)
+                        .clickable(onClick = onReplaceHost)
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isArabicUi) "استبدال" else "Replace",
+                        color = palette.onAccent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = IbmPlexSansArabic
+                    )
+                }
             }
         }
     }

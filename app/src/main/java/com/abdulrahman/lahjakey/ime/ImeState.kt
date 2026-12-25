@@ -7,6 +7,7 @@ import com.abdulrahman.lahjakey.domain.model.ArabicDialect
 import com.abdulrahman.lahjakey.domain.model.ResultSource
 import com.abdulrahman.lahjakey.domain.model.SmartActionType
 import com.abdulrahman.lahjakey.domain.model.ToneModifier
+import com.abdulrahman.lahjakey.domain.model.TranslationDirection
 import com.abdulrahman.lahjakey.domain.util.ShortcutMatch
 import com.abdulrahman.lahjakey.ime.emoji.EmojiDataset
 import com.abdulrahman.lahjakey.ime.emoji.EmojiFrecencyManager
@@ -25,8 +26,46 @@ enum class KeyboardOverlayPanel {
     CLIPBOARD,
     SHORTCUTS,
     DIALECT_PICKER,
-    TONE_PICKER
+    TONE_PICKER,
+    SMART_REPLY_STUDIO,
+    TRANSLATOR
 }
+
+enum class SmartReplyEditField {
+    INCOMING,
+    INSTRUCTION
+}
+
+@Immutable
+data class ClipboardQuickPasteItem(
+    val text: String,
+    val preview: String,
+    val capturedAtMs: Long
+)
+
+@Immutable
+data class SmartReplyStudioState(
+    val incomingMessage: String = "",
+    val instruction: String = "",
+    val dialect: ArabicDialect = ArabicDialect.IRAQI,
+    val activeField: SmartReplyEditField? = null,
+    val inlineLanguage: KeyboardMode = KeyboardMode.ARABIC,
+    val results: List<String> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null
+)
+
+@Immutable
+data class TranslatorPanelState(
+    val direction: TranslationDirection = TranslationDirection.AUTO,
+    val inputText: String = "",
+    val resultText: String = "",
+    val isEditingInput: Boolean = false,
+    val inlineLanguage: KeyboardMode = KeyboardMode.ARABIC,
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val isFromClipboard: Boolean = false
+)
 
 @Immutable
 data class BeforeAfterPreview(
@@ -70,6 +109,10 @@ data class ImeUiState(
         SuggestionItem("السلام", isPrimaryHighlight = true),
         SuggestionItem("مرحباً")
     ),
+    val smartEmojiSuggestion: String? = null,
+    val wordCountInSentence: Int = 0,
+    val isAtWordBoundary: Boolean = true,
+    val clipboardQuickPaste: ClipboardQuickPasteItem? = null,
     val clipboardItems: List<ClipboardItemEntity> = emptyList(),
     val shortcuts: List<TextShortcutEntity> = emptyList(),
     val emojiDataset: EmojiDataset = EmojiDataset(version = "loading", categories = emptyList()),
@@ -77,6 +120,8 @@ data class ImeUiState(
     val emojiSearchQuery: String = "",
     val emojiSearchLanguage: KeyboardMode = KeyboardMode.ARABIC,
     val emojiSearchResults: List<EmojiItem> = emptyList(),
+    val smartReplyStudio: SmartReplyStudioState = SmartReplyStudioState(),
+    val translatorState: TranslatorPanelState = TranslatorPanelState(),
     val isVoiceListening: Boolean = false,
     val canSwitchIme: Boolean = true
 )

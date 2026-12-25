@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -39,10 +40,18 @@ class UserPreferencesRepository(
         val UNFILTERED_SLANG = booleanPreferencesKey("unfiltered_slang_mode")
         val SHOW_QUICK_DIALECT_BAR = booleanPreferencesKey("show_quick_dialect_bar")
         val SHOW_BOTTOM_SYSTEM_STRIP = booleanPreferencesKey("show_bottom_system_strip")
-        val SHOW_KEY_PRESS_POPUP = booleanPreferencesKey("show_key_press_popup")
+        val SHOW_KEY_PRESS_POPUP = booleanPreferencesKey("show_key_press_popup_v3")
         val AUTO_CORRECT_ON_SPACE = booleanPreferencesKey("auto_correct_on_space")
         val PERSONAL_LEARNING_ENABLED = booleanPreferencesKey("personal_learning_enabled")
-        val SPACEBAR_SWIPE_MODE = stringPreferencesKey("spacebar_swipe_mode")
+        val SMART_EMOJI_SUGGESTIONS = booleanPreferencesKey("smart_emoji_suggestions_enabled")
+        val SMART_SENTENCE_COMPLETE = booleanPreferencesKey("smart_sentence_complete_enabled")
+        val SPACEBAR_SWIPE_MODE = stringPreferencesKey("spacebar_swipe_mode_v3")
+        val LONG_PRESS_DELAY_MS = intPreferencesKey("long_press_delay_ms")
+        val SOUND_PROFILE = stringPreferencesKey("sound_profile")
+        val SOUND_VOLUME = floatPreferencesKey("sound_volume")
+        val RESPECT_SILENT_RINGER = booleanPreferencesKey("respect_silent_ringer")
+        val TOUCH_HEATMAP_JSON = stringPreferencesKey("touch_heatmap_json")
+        val RERANKER_WEIGHTS_JSON = stringPreferencesKey("reranker_weights_json")
         val MODEL_PRESET = stringPreferencesKey("model_preset")
         val CUSTOM_MODEL_ID = stringPreferencesKey("custom_model_id")
         val HELIUM_THINKING = stringPreferencesKey("helium_thinking_level")
@@ -98,12 +107,23 @@ class UserPreferencesRepository(
             unfilteredSlangMode = prefs[Keys.UNFILTERED_SLANG] ?: true,
             showQuickDialectBar = prefs[Keys.SHOW_QUICK_DIALECT_BAR] ?: false,
             showBottomSystemStrip = prefs[Keys.SHOW_BOTTOM_SYSTEM_STRIP] ?: false,
-            showKeyPressPopup = prefs[Keys.SHOW_KEY_PRESS_POPUP] ?: true,
+            showKeyPressPopup = prefs[Keys.SHOW_KEY_PRESS_POPUP] ?: false,
             autoCorrectOnSpace = prefs[Keys.AUTO_CORRECT_ON_SPACE] ?: false,
             personalLearningEnabled = prefs[Keys.PERSONAL_LEARNING_ENABLED] ?: true,
+            smartEmojiSuggestionsEnabled = prefs[Keys.SMART_EMOJI_SUGGESTIONS] ?: true,
+            smartSentenceCompleteEnabled = prefs[Keys.SMART_SENTENCE_COMPLETE] ?: true,
             spacebarSwipeMode = SpacebarSwipeMode.fromId(
-                prefs[Keys.SPACEBAR_SWIPE_MODE] ?: SpacebarSwipeMode.SWITCH_LANGUAGE.id
+                prefs[Keys.SPACEBAR_SWIPE_MODE] ?: SpacebarSwipeMode.DUAL_SMART.id
             ),
+            longPressDelayMs = (prefs[Keys.LONG_PRESS_DELAY_MS] ?: UserPreferences.DEFAULT_LONG_PRESS_DELAY_MS)
+                .coerceIn(UserPreferences.MIN_LONG_PRESS_DELAY_MS, UserPreferences.MAX_LONG_PRESS_DELAY_MS),
+            soundProfile = KeyboardSoundProfile.fromId(
+                prefs[Keys.SOUND_PROFILE] ?: KeyboardSoundProfile.SILENT.id
+            ),
+            soundVolume = (prefs[Keys.SOUND_VOLUME] ?: 0.65f).coerceIn(0.10f, 1.0f),
+            respectSilentRinger = prefs[Keys.RESPECT_SILENT_RINGER] ?: true,
+            touchHeatmapJson = prefs[Keys.TOUCH_HEATMAP_JSON].orEmpty(),
+            rerankerWeightsJson = prefs[Keys.RERANKER_WEIGHTS_JSON].orEmpty(),
             modelPresetId = prefs[Keys.MODEL_PRESET] ?: ModelPreset.GEMINI_3_5_FLASH_LITE.id,
             customModelId = prefs[Keys.CUSTOM_MODEL_ID].orEmpty(),
             heliumThinkingLevel = prefs[Keys.HELIUM_THINKING] ?: ThinkingLevel.MINIMAL.apiValue,
@@ -170,7 +190,22 @@ class UserPreferencesRepository(
     suspend fun setShowKeyPressPopup(enabled: Boolean) = edit { it[Keys.SHOW_KEY_PRESS_POPUP] = enabled }
     suspend fun setAutoCorrectOnSpace(enabled: Boolean) = edit { it[Keys.AUTO_CORRECT_ON_SPACE] = enabled }
     suspend fun setPersonalLearningEnabled(enabled: Boolean) = edit { it[Keys.PERSONAL_LEARNING_ENABLED] = enabled }
+    suspend fun setSmartEmojiSuggestionsEnabled(enabled: Boolean) = edit { it[Keys.SMART_EMOJI_SUGGESTIONS] = enabled }
+    suspend fun setSmartSentenceCompleteEnabled(enabled: Boolean) = edit { it[Keys.SMART_SENTENCE_COMPLETE] = enabled }
     suspend fun setSpacebarSwipeMode(mode: SpacebarSwipeMode) = edit { it[Keys.SPACEBAR_SWIPE_MODE] = mode.id }
+    suspend fun setLongPressDelayMs(ms: Int) = edit {
+        it[Keys.LONG_PRESS_DELAY_MS] = ms.coerceIn(UserPreferences.MIN_LONG_PRESS_DELAY_MS, UserPreferences.MAX_LONG_PRESS_DELAY_MS)
+    }
+    suspend fun setSoundProfile(profile: KeyboardSoundProfile) = edit {
+        it[Keys.SOUND_PROFILE] = profile.id
+        it[Keys.CLICK_SOUND] = profile != KeyboardSoundProfile.SILENT
+    }
+    suspend fun setSoundVolume(volume: Float) = edit {
+        it[Keys.SOUND_VOLUME] = volume.coerceIn(0.10f, 1.0f)
+    }
+    suspend fun setRespectSilentRinger(respect: Boolean) = edit { it[Keys.RESPECT_SILENT_RINGER] = respect }
+    suspend fun setTouchHeatmapJson(json: String) = edit { it[Keys.TOUCH_HEATMAP_JSON] = json }
+    suspend fun setRerankerWeightsJson(json: String) = edit { it[Keys.RERANKER_WEIGHTS_JSON] = json }
     suspend fun setModelConfig(preset: ModelPreset, customModelId: String, thinkingLevel: ThinkingLevel) = edit {
         it[Keys.MODEL_PRESET] = preset.id
         it[Keys.CUSTOM_MODEL_ID] = customModelId.trim()

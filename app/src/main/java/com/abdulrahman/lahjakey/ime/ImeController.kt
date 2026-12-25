@@ -1,5 +1,6 @@
 package com.abdulrahman.lahjakey.ime
 
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -16,18 +17,22 @@ import com.abdulrahman.lahjakey.data.local.ClipboardItemEntity
 import com.abdulrahman.lahjakey.data.local.TextShortcutEntity
 import com.abdulrahman.lahjakey.data.preferences.AppLanguage
 import com.abdulrahman.lahjakey.data.preferences.ConversionMode
+import com.abdulrahman.lahjakey.data.preferences.KeyboardSoundProfile
 import com.abdulrahman.lahjakey.data.preferences.KeyboardThemeId
 import com.abdulrahman.lahjakey.data.preferences.OneHandedMode
 import com.abdulrahman.lahjakey.data.preferences.UserPreferences
+import com.abdulrahman.lahjakey.domain.localai.ArabicTextNormalizer
 import com.abdulrahman.lahjakey.domain.model.ArabicDialect
 import com.abdulrahman.lahjakey.domain.model.ConversionResult
 import com.abdulrahman.lahjakey.domain.model.ResultSource
 import com.abdulrahman.lahjakey.domain.model.SmartActionType
 import com.abdulrahman.lahjakey.domain.model.ToneModifier
+import com.abdulrahman.lahjakey.domain.model.TranslationDirection
 import com.abdulrahman.lahjakey.domain.util.ShortcutRule
 import com.abdulrahman.lahjakey.domain.util.TextShortcutExpander
 import com.abdulrahman.lahjakey.domain.util.TextSnapshot
 import com.abdulrahman.lahjakey.domain.util.UndoStack
+import com.abdulrahman.lahjakey.ime.audio.KeySoundRole
 import com.abdulrahman.lahjakey.ime.emoji.EmojiFrecencyManager
 import com.abdulrahman.lahjakey.ime.layout.KeySpec
 import com.abdulrahman.lahjakey.ime.layout.KeyType
@@ -36,6 +41,8 @@ import com.abdulrahman.lahjakey.ime.layout.ShiftState
 import com.abdulrahman.lahjakey.ime.layout.SmartEnterAction
 import com.abdulrahman.lahjakey.ime.suggestion.FuzzySuggestionEngine
 import com.abdulrahman.lahjakey.ime.suggestion.SuggestionItem
+import com.abdulrahman.lahjakey.ime.text.ChunkedTextCommitter
+import com.abdulrahman.lahjakey.ime.text.ClipboardQuickPastePolicy
 import com.abdulrahman.lahjakey.ime.text.GraphemeClusterDeleter
 import com.abdulrahman.lahjakey.security.SensitiveFieldDetector
 import kotlinx.coroutines.CoroutineScope
@@ -81,6 +88,9 @@ class ImeController(
     private var emojiSearchJob: Job? = null
     private var suggestionJob: Job? = null
     private var lastShiftTapMs: Long = 0L
+    private var wordsSinceHeatmapPersist: Int = 0
+    private var lastCapturedClipText: String? = null
+    private var lastDismissedClipText: String? = null
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -154,7 +164,9 @@ class ImeController(
                         KeyboardOverlayPanel.CLIPBOARD,
                         KeyboardOverlayPanel.DIALECT_PICKER,
                         KeyboardOverlayPanel.TONE_PICKER,
-                        KeyboardOverlayPanel.FEATURES_HUB
+                        KeyboardOverlayPanel.FEATURES_HUB,
+                        KeyboardOverlayPanel.SMART_REPLY_STUDIO,
+                        KeyboardOverlayPanel.TRANSLATOR
                     )
                 ) KeyboardOverlayPanel.NONE else it.overlayPanel,
                 preview = if (sensitive) null else it.preview,
@@ -195,7 +207,7 @@ class ImeController(
         }
     }
 
-    fun captureClipboardIfSafe() {
+    fun captureClipboardIfSafe(fromListener: Boolean = false) {
         if (_uiState.value.isSensitiveField) return
         val cm = clipboardManager ?: return
         val clip = runCatching { cm.primaryClip }.getOrNull() ?: return
@@ -203,11 +215,31 @@ class ImeController(
         if (isSensitiveClip(desc)) return
         if (clip.itemCount <= 0) return
         val text = clip.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
-        if (text.isEmpty() || text.length > 2000) return
+        if (text.isEmpty() || text.length > ChunkedTextCommitter.MAX_CLIPBOARD_LENGTH) return
+
+        val now = System.currentTimeMillis()
+        val isSameAsDismissed = text == lastDismissedClipText
+        val isSameAsCaptured = text == lastCapturedClipText
+        if (!fromListener && isSameAsDismissed) return
+
+        if (fromListener || !isSameAsCaptured) {
+            lastCapturedClipText = text
+            lastDismissedClipText = null
+            val quickPaste = ClipboardQuickPasteItem(
+                text = text,
+                preview = ClipboardQuickPastePolicy.buildPreview(text),
+                capturedAtMs = now
+            )
+            _uiState.update { it.copy(clipboardQuickPaste = quickPaste) }
+        } else {
+            val currentQuick = _uiState.value.clipboardQuickPaste
+            if (currentQuick != null && !ClipboardQuickPastePolicy.isFresh(currentQuick.capturedAtMs, now)) {
+                _uiState.update { it.copy(clipboardQuickPaste = null) }
+            }
+        }
 
         scope.launch {
             val dao = container.database.clipboardDao()
-            val now = System.currentTimeMillis()
             val existing = dao.findByText(text)
             if (existing != null) {
                 dao.touch(existing.id, now)
@@ -216,6 +248,34 @@ class ImeController(
                 dao.pruneUnpinned(maxUnpinned = 20)
             }
         }
+    }
+
+    fun pasteQuickClipboard() {
+        val item = _uiState.value.clipboardQuickPaste ?: return
+        lastDismissedClipText = item.text
+        _uiState.update { it.copy(clipboardQuickPaste = null) }
+        commitTextDirect(item.text)
+    }
+
+    fun dismissQuickClipboard() {
+        lastDismissedClipText = _uiState.value.clipboardQuickPaste?.text ?: lastDismissedClipText
+        _uiState.update { it.copy(clipboardQuickPaste = null) }
+    }
+
+    fun applySmartEmoji(emoji: String) {
+        val ic = inputConnectionProvider() ?: return
+        performFeedback()
+        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val needsSpace = before.isNotEmpty() && !before.last().isWhitespace()
+        ic.commitText(if (needsSpace) " $emoji" else emoji, 1)
+        val sensitive = _uiState.value.isSensitiveField
+        val learning = _preferences.value.personalLearningEnabled
+        scope.launch(Dispatchers.Default) {
+            container.semanticEmojiEngine.learnAssociation(before, emoji, sensitive, learning)
+            EmojiFrecencyManager.recordUsage(container.database.emojiUsageDao(), emoji)
+            container.preferencesRepository.recordRecentEmoji(emoji)
+        }
+        updateSuggestions()
     }
 
     private fun isSensitiveClip(description: ClipDescription): Boolean {
@@ -228,7 +288,7 @@ class ImeController(
         return extras.getBoolean(extraKey, false)
     }
 
-    fun performFeedback(isSpecial: Boolean = false) {
+    fun performFeedback(isSpecial: Boolean = false, soundRole: KeySoundRole = KeySoundRole.LETTER) {
         val prefs = _preferences.value
         val strength = prefs.hapticStrengthMs
         if (strength > 0 && vibrator?.hasVibrator() == true) {
@@ -238,14 +298,43 @@ class ImeController(
                 vibrator?.vibrate(VibrationEffect.createOneShot(duration, amp))
             }
         }
-        if (prefs.keyClickSound) {
+        if (prefs.soundProfile != KeyboardSoundProfile.SILENT) {
+            container.keyboardSoundEngine.play(
+                profile = prefs.soundProfile,
+                role = soundRole,
+                volume = prefs.soundVolume,
+                respectSilentRinger = prefs.respectSilentRinger
+            )
+        } else if (prefs.keyClickSound) {
             val effect = if (isSpecial) AudioManager.FX_KEYPRESS_DELETE else AudioManager.FX_KEYPRESS_STANDARD
             runCatching { audioManager?.playSoundEffect(effect, 0.35f) }
         }
     }
 
+    fun triggerHapticTick() {
+        val strength = _preferences.value.hapticStrengthMs.coerceAtLeast(10)
+        if (vibrator?.hasVibrator() == true) {
+            runCatching {
+                vibrator?.vibrate(VibrationEffect.createOneShot(strength.toLong().coerceIn(8L, 28L), 110))
+            }
+        }
+    }
+
+    fun onKeyTouchOffset(keyChar: String, normDx: Float, normDy: Float) {
+        if (_uiState.value.isSensitiveField || !_preferences.value.personalLearningEnabled) return
+        if (keyChar.length == 1) {
+            container.localAiCoordinator.touchHeatmap.recordKeyTap(keyChar[0], normDx, normDy)
+        }
+    }
+
     fun onKeyPressed(key: KeySpec) {
-        performFeedback(isSpecial = key.type != KeyType.CHAR && key.type != KeyType.SPACE)
+        val role = when (key.type) {
+            KeyType.SPACE -> KeySoundRole.SPACE
+            KeyType.BACKSPACE -> KeySoundRole.BACKSPACE
+            KeyType.ENTER -> KeySoundRole.ENTER
+            else -> KeySoundRole.LETTER
+        }
+        performFeedback(isSpecial = key.type != KeyType.CHAR && key.type != KeyType.SPACE, soundRole = role)
         when (key.type) {
             KeyType.CHAR -> commitChar(key.output)
             KeyType.SPACE -> handleSpace()
@@ -284,10 +373,20 @@ class ImeController(
         onDismissKeyboard()
     }
 
+    /** Commits arbitrary-length text safely (chunked atomically at 4,000 chars for host apps). */
     fun commitTextDirect(text: String) {
         val ic = inputConnectionProvider() ?: return
         performFeedback()
-        ic.commitText(text, 1)
+        if (text.length <= ChunkedTextCommitter.DEFAULT_CHUNK_SIZE) {
+            ic.commitText(text, 1)
+        } else {
+            val chunks = ChunkedTextCommitter.splitIntoChunks(text)
+            ic.beginBatchEdit()
+            for (chunk in chunks) {
+                ic.commitText(chunk, 1)
+            }
+            ic.endBatchEdit()
+        }
         updateSuggestions()
     }
 
@@ -304,19 +403,21 @@ class ImeController(
     private fun commitChar(text: String) {
         val ic = inputConnectionProvider() ?: return
         lastAutoCorrectRevert = null
-        val before = if (text.length == 1 && FuzzySuggestionEngine.isBoundaryChar(text[0])) {
-            ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val isBoundary = text.length == 1 && FuzzySuggestionEngine.isBoundaryChar(text[0])
+        val before = if (isBoundary) {
+            ic.getTextBeforeCursor(250, 0)?.toString().orEmpty()
         } else {
             ""
         }
         val state = _uiState.value
         val isArabic = state.lastLetterMode != KeyboardMode.ENGLISH
-        if (text.length == 1 && FuzzySuggestionEngine.isBoundaryChar(text[0]) && before.isNotEmpty()) {
+        if (isBoundary && before.isNotEmpty()) {
             val token = FuzzySuggestionEngine.extractCurrentToken(before)
+            val sensitive = state.isSensitiveField
+            val learning = _preferences.value.personalLearningEnabled
+            val sentenceSlice = ArabicTextNormalizer.currentSentenceSlice(before, 250)
             if (token.isNotEmpty()) {
                 val startOffset = (before.length - token.length).coerceAtLeast(0)
-                val sensitive = state.isSensitiveField
-                val learning = _preferences.value.personalLearningEnabled
                 scope.launch(Dispatchers.Default) {
                     container.personalLearningManager.onWordCommitted(
                         word = token,
@@ -325,6 +426,11 @@ class ImeController(
                         isSensitiveField = sensitive,
                         learningEnabled = learning
                     )
+                    container.contextLm.learnSentence(sentenceSlice, sensitive, learning)
+                    if (!sensitive && learning) {
+                        container.localAiCoordinator.touchHeatmap.commitCleanWordOffsets()
+                        persistHeatmapIfDue()
+                    }
                 }
             }
         }
@@ -351,7 +457,7 @@ class ImeController(
             return
         }
 
-        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val before = ic.getTextBeforeCursor(250, 0)?.toString().orEmpty()
         val token = FuzzySuggestionEngine.extractCurrentToken(before)
         val isArabic = state.lastLetterMode != KeyboardMode.ENGLISH
 
@@ -370,6 +476,10 @@ class ImeController(
                 )
                 val startOffset = (before.length - token.length).coerceAtLeast(0)
                 val learning = prefs.personalLearningEnabled
+                val replacedSlice = ArabicTextNormalizer.currentSentenceSlice(
+                    before.dropLast(token.length) + topCorrection.word,
+                    250
+                )
                 scope.launch(Dispatchers.Default) {
                     container.personalLearningManager.onSuggestionTapped(
                         originalToken = token,
@@ -379,6 +489,7 @@ class ImeController(
                         isSensitiveField = false,
                         learningEnabled = learning
                     )
+                    container.contextLm.learnSentence(replacedSlice, false, learning)
                 }
                 updateSuggestions()
                 return
@@ -390,6 +501,7 @@ class ImeController(
 
         if (token.isNotEmpty() && !state.isSensitiveField && prefs.personalLearningEnabled) {
             val startOffset = (before.length - token.length).coerceAtLeast(0)
+            val sentenceSlice = ArabicTextNormalizer.currentSentenceSlice(before, 250)
             scope.launch(Dispatchers.Default) {
                 container.personalLearningManager.onWordCommitted(
                     word = token,
@@ -398,6 +510,9 @@ class ImeController(
                     isSensitiveField = false,
                     learningEnabled = true
                 )
+                container.contextLm.learnSentence(sentenceSlice, false, true)
+                container.localAiCoordinator.touchHeatmap.commitCleanWordOffsets()
+                persistHeatmapIfDue()
             }
         }
         updateSuggestions()
@@ -407,7 +522,7 @@ class ImeController(
         val ic = inputConnectionProvider() ?: return
         performFeedback()
         lastAutoCorrectRevert = null
-        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val before = ic.getTextBeforeCursor(250, 0)?.toString().orEmpty()
         val endsWithBoundary = before.isEmpty() || FuzzySuggestionEngine.isBoundaryChar(before.last())
         val originalToken = if (endsWithBoundary) "" else FuzzySuggestionEngine.extractCurrentToken(before)
 
@@ -423,7 +538,18 @@ class ImeController(
         val startOffset = (before.length - originalToken.length).coerceAtLeast(0)
         val learning = _preferences.value.personalLearningEnabled
         val sensitive = state.isSensitiveField
+        val chosenSentence = ArabicTextNormalizer.currentSentenceSlice(
+            (if (originalToken.isNotEmpty()) before.dropLast(originalToken.length) else before) + item.word,
+            250
+        )
         scope.launch(Dispatchers.Default) {
+            if (!sensitive && learning) {
+                container.localAiCoordinator.notifySuggestionChosen(item.word)
+                container.preferencesRepository.setRerankerWeightsJson(
+                    container.localAiCoordinator.reranker.exportToJson()
+                )
+                container.localAiCoordinator.touchHeatmap.clearPendingWordOffsets()
+            }
             container.personalLearningManager.onSuggestionTapped(
                 originalToken = originalToken,
                 chosenWord = item.word,
@@ -432,6 +558,7 @@ class ImeController(
                 isSensitiveField = sensitive,
                 learningEnabled = learning
             )
+            container.contextLm.learnSentence(chosenSentence, sensitive, learning)
             updateSuggestions()
         }
     }
@@ -452,21 +579,45 @@ class ImeController(
     private fun updateSuggestions() {
         if (_uiState.value.isSensitiveField) return
         val ic = inputConnectionProvider() ?: return
-        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val before = ic.getTextBeforeCursor(250, 0)?.toString().orEmpty()
         val shortcutsSnapshot = _uiState.value.shortcuts
+        val prefs = _preferences.value
         val isArabic = _uiState.value.lastLetterMode != KeyboardMode.ENGLISH
+        val now = System.currentTimeMillis()
 
         suggestionJob?.cancel()
         suggestionJob = scope.launch(Dispatchers.Default) {
             val rules = shortcutsSnapshot.map { ShortcutRule(it.trigger, it.expansion) }
             val shortcutMatch = TextShortcutExpander.findMatchBeforeCursor(before, rules)
-            val suggestions = container.fuzzySuggestionEngine.suggest(before, isArabic)
-            _uiState.update {
-                it.copy(
+            val aiOut = container.fuzzySuggestionEngine.suggestFull(
+                textBeforeCursor = before,
+                isArabic = isArabic,
+                smartEmojiEnabled = prefs.smartEmojiSuggestionsEnabled,
+                nowMs = now
+            )
+            _uiState.update { state ->
+                val freshClip = state.clipboardQuickPaste?.takeIf {
+                    ClipboardQuickPastePolicy.isFresh(it.capturedAtMs, now)
+                }
+                state.copy(
                     shortcutSuggestion = shortcutMatch,
-                    typingSuggestions = suggestions
+                    typingSuggestions = aiOut.suggestions,
+                    smartEmojiSuggestion = aiOut.smartEmoji,
+                    wordCountInSentence = aiOut.wordCountInSentence,
+                    isAtWordBoundary = aiOut.isAtWordBoundary,
+                    clipboardQuickPaste = freshClip
                 )
             }
+        }
+    }
+
+    private suspend fun persistHeatmapIfDue(force: Boolean = false) {
+        wordsSinceHeatmapPersist++
+        if (force || wordsSinceHeatmapPersist >= 10) {
+            wordsSinceHeatmapPersist = 0
+            container.preferencesRepository.setTouchHeatmapJson(
+                container.localAiCoordinator.touchHeatmap.exportToJson()
+            )
         }
     }
 
@@ -506,11 +657,13 @@ class ImeController(
         val selected = ic.getSelectedText(0)
         if (!selected.isNullOrEmpty()) {
             ic.commitText("", 1)
+            container.localAiCoordinator.touchHeatmap.clearPendingWordOffsets()
         } else {
             val before = ic.getTextBeforeCursor(32, 0)?.toString().orEmpty()
             if (before.isNotEmpty()) {
                 val deleteChars = GraphemeClusterDeleter.deleteCountBeforeCursor(before)
                 ic.deleteSurroundingText(deleteChars, 0)
+                container.localAiCoordinator.touchHeatmap.clearPendingWordOffsets()
                 if (!_uiState.value.isSensitiveField && _preferences.value.personalLearningEnabled) {
                     val approxCursor = (ic.getTextBeforeCursor(80, 0)?.length ?: 0)
                     container.personalLearningManager.onBackspacePressed(approxCursor)
@@ -611,11 +764,12 @@ class ImeController(
         val ic = inputConnectionProvider() ?: return
         val editorInfo = editorInfoProvider()
         lastAutoCorrectRevert = null
-        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val before = ic.getTextBeforeCursor(250, 0)?.toString().orEmpty()
         val token = FuzzySuggestionEngine.extractCurrentToken(before)
         if (token.isNotEmpty() && !_uiState.value.isSensitiveField && _preferences.value.personalLearningEnabled) {
             val isArabic = _uiState.value.lastLetterMode != KeyboardMode.ENGLISH
             val startOffset = (before.length - token.length).coerceAtLeast(0)
+            val sentenceSlice = ArabicTextNormalizer.currentSentenceSlice(before, 250)
             scope.launch(Dispatchers.Default) {
                 container.personalLearningManager.onWordCommitted(
                     word = token,
@@ -624,6 +778,9 @@ class ImeController(
                     isSensitiveField = false,
                     learningEnabled = true
                 )
+                container.contextLm.learnSentence(sentenceSlice, false, true)
+                container.localAiCoordinator.touchHeatmap.commitCleanWordOffsets()
+                persistHeatmapIfDue()
             }
         }
 
@@ -746,8 +903,12 @@ class ImeController(
     }
 
     fun onEmojiSelected(emoji: String) {
+        val before = inputConnectionProvider()?.getTextBeforeCursor(80, 0)?.toString().orEmpty()
         commitTextDirect(emoji)
-        scope.launch {
+        val sensitive = _uiState.value.isSensitiveField
+        val learning = _preferences.value.personalLearningEnabled
+        scope.launch(Dispatchers.Default) {
+            container.semanticEmojiEngine.learnAssociation(before, emoji, sensitive, learning)
             EmojiFrecencyManager.recordUsage(container.database.emojiUsageDao(), emoji)
             container.preferencesRepository.recordRecentEmoji(emoji)
         }
@@ -1004,63 +1165,53 @@ class ImeController(
         }
     }
 
-    /** Reads clipboard ONLY when user explicitly taps the Quick Reply button. */
-    fun triggerQuickRepliesFromClipboard() {
+    fun cycleSoundProfile() {
+        val entries = KeyboardSoundProfile.entries
+        val curIdx = entries.indexOf(_preferences.value.soundProfile).coerceAtLeast(0)
+        val next = entries[(curIdx + 1) % entries.size]
+        scope.launch { container.preferencesRepository.setSoundProfile(next) }
+        if (next != KeyboardSoundProfile.SILENT) {
+            container.keyboardSoundEngine.playPreview(next, _preferences.value.soundVolume)
+        } else {
+            triggerHapticTick()
+        }
+    }
+
+    /** Optional on-demand ✨ AI Sentence Complete continuation (only when >= 3 words & API key present). */
+    fun triggerSmartSentenceComplete() {
         if (_uiState.value.isSensitiveField) return
         val prefs = _preferences.value
+        if (!prefs.smartSentenceCompleteEnabled || !prefs.hasApiKey) return
+        val ic = inputConnectionProvider() ?: return
+        val before = ic.getTextBeforeCursor(250, 0)?.toString().orEmpty()
+        val sentenceSlice = ArabicTextNormalizer.currentSentenceSlice(before, 250).trim()
+        if (sentenceSlice.isBlank()) return
         val isArabic = prefs.appLanguage == AppLanguage.ARABIC
-        val cm = clipboardManager
-        val clip = runCatching { cm?.primaryClip }.getOrNull()
-        val desc = clip?.description
-        val safeClipText = if (clip != null && desc != null && !isSensitiveClip(desc) && clip.itemCount > 0) {
-            clip.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
-        } else {
-            ""
-        }
-        val sourceMessage = safeClipText.ifBlank {
-            _uiState.value.clipboardItems.firstOrNull()?.text.orEmpty()
-        }
-        if (sourceMessage.isBlank()) {
-            _uiState.update {
-                it.copy(
-                    overlayPanel = KeyboardOverlayPanel.NONE,
-                    statusBanner = ImeStatusBanner(
-                        message = if (isArabic) "انسخ الرسالة التي تريد الرد عليها أولاً" else "Copy the incoming message first",
-                        isError = false
-                    )
-                )
-            }
-            return
-        }
 
         cancelAiJob()
-        _uiState.update {
-            it.copy(
-                isAiLoading = true,
-                statusBanner = null,
-                preview = null,
-                quickReplies = emptyList(),
-                overlayPanel = KeyboardOverlayPanel.NONE
-            )
-        }
-
+        _uiState.update { it.copy(isAiLoading = true, statusBanner = null) }
         activeAiJob = scope.launch {
             when (
-                val result = container.conversionRepository.transform(
-                    sourceText = sourceMessage,
-                    action = SmartActionType.QUICK_REPLIES,
+                val res = container.conversionRepository.completeSentence(
+                    sentencePrefix = sentenceSlice,
                     dialect = prefs.selectedDialect,
-                    tone = prefs.selectedTone,
-                    autoDiacritics = prefs.autoDiacritics,
-                    bypassCache = true,
-                    allowCaching = false
+                    tone = prefs.selectedTone
                 )
             ) {
-                is ConversionResult.QuickRepliesSuccess -> {
+                is ConversionResult.Success -> {
+                    val rawCont = res.text.trim()
+                    if (rawCont.isNotEmpty()) {
+                        val needsSpace = before.isNotEmpty() && !before.last().isWhitespace()
+                        commitTextDirect(if (needsSpace) " $rawCont" else rawCont)
+                    }
                     _uiState.update {
                         it.copy(
                             isAiLoading = false,
-                            quickReplies = result.replies
+                            statusBanner = ImeStatusBanner(
+                                message = if (isArabic) "تم إكمال الجملة ✨" else "Sentence completed ✨",
+                                isError = false,
+                                badgeLabel = "AI"
+                            )
                         )
                     }
                 }
@@ -1069,16 +1220,432 @@ class ImeController(
                         it.copy(
                             isAiLoading = false,
                             statusBanner = ImeStatusBanner(
-                                message = if (isArabic) result.arabicMessage else result.englishMessage,
+                                message = if (isArabic) res.arabicMessage else res.englishMessage,
                                 isError = true
                             )
                         )
                     }
                 }
-                is ConversionResult.Success -> {
+                is ConversionResult.QuickRepliesSuccess -> {
                     _uiState.update { it.copy(isAiLoading = false) }
                 }
             }
+        }
+    }
+
+    private fun readSafeClipboardText(): String {
+        if (_uiState.value.isSensitiveField) return ""
+        val clip = runCatching { clipboardManager?.primaryClip }.getOrNull()
+        val desc = clip?.description
+        val live = if (clip != null && desc != null && !isSensitiveClip(desc) && clip.itemCount > 0) {
+            clip.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                .take(ChunkedTextCommitter.MAX_CLIPBOARD_LENGTH)
+        } else {
+            ""
+        }
+        return live.ifBlank { _uiState.value.clipboardItems.firstOrNull()?.text.orEmpty() }
+    }
+
+    /** Legacy entrypoint redirects to revamped Smart Reply Studio. */
+    fun triggerQuickRepliesFromClipboard() = openSmartReplyStudio()
+
+    fun openSmartReplyStudio() {
+        if (_uiState.value.isSensitiveField) return
+        performFeedback()
+        val latestClip = readSafeClipboardText()
+        _uiState.update { state ->
+            state.copy(
+                overlayPanel = KeyboardOverlayPanel.SMART_REPLY_STUDIO,
+                smartReplyStudio = state.smartReplyStudio.copy(
+                    incomingMessage = latestClip.ifBlank { state.smartReplyStudio.incomingMessage },
+                    dialect = ArabicDialect.IRAQI,
+                    activeField = null,
+                    error = null,
+                    isLoading = false,
+                    inlineLanguage = state.lastLetterMode
+                )
+            )
+        }
+    }
+
+    fun pasteIntoSmartReplyIncoming() {
+        performFeedback()
+        val clip = readSafeClipboardText()
+        _uiState.update { state ->
+            state.copy(
+                smartReplyStudio = state.smartReplyStudio.copy(
+                    incomingMessage = clip,
+                    error = if (clip.isBlank()) {
+                        if (_preferences.value.appLanguage == AppLanguage.ARABIC) "الحافظة فارغة" else "Clipboard is empty"
+                    } else null
+                )
+            )
+        }
+    }
+
+    fun setSmartReplyActiveField(field: SmartReplyEditField?) {
+        performFeedback()
+        _uiState.update { state ->
+            state.copy(smartReplyStudio = state.smartReplyStudio.copy(activeField = field))
+        }
+    }
+
+    fun toggleSmartReplyInlineLanguage() {
+        performFeedback(isSpecial = true)
+        _uiState.update { state ->
+            val next = if (state.smartReplyStudio.inlineLanguage == KeyboardMode.ENGLISH) {
+                KeyboardMode.ARABIC
+            } else {
+                KeyboardMode.ENGLISH
+            }
+            state.copy(smartReplyStudio = state.smartReplyStudio.copy(inlineLanguage = next))
+        }
+    }
+
+    fun onSmartReplyInlineKey(key: KeySpec) {
+        performFeedback(isSpecial = key.type != KeyType.CHAR && key.type != KeyType.SPACE)
+        val field = _uiState.value.smartReplyStudio.activeField ?: return
+        when (key.type) {
+            KeyType.LANGUAGE_SWITCH -> toggleSmartReplyInlineLanguage()
+            KeyType.ENTER -> setSmartReplyActiveField(null)
+            KeyType.CHAR, KeyType.SPACE, KeyType.BACKSPACE -> {
+                _uiState.update { state ->
+                    val studio = state.smartReplyStudio
+                    val cur = if (field == SmartReplyEditField.INCOMING) studio.incomingMessage else studio.instruction
+                    val updated = when (key.type) {
+                        KeyType.CHAR -> cur + key.output
+                        KeyType.SPACE -> "$cur "
+                        KeyType.BACKSPACE -> if (cur.isNotEmpty()) {
+                            cur.dropLast(GraphemeClusterDeleter.deleteCountBeforeCursor(cur))
+                        } else cur
+                        else -> cur
+                    }
+                    state.copy(
+                        smartReplyStudio = if (field == SmartReplyEditField.INCOMING) {
+                            studio.copy(incomingMessage = updated)
+                        } else {
+                            studio.copy(instruction = updated)
+                        }
+                    )
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    fun setSmartReplyDialect(dialect: ArabicDialect) {
+        performFeedback()
+        _uiState.update { state ->
+            state.copy(smartReplyStudio = state.smartReplyStudio.copy(dialect = dialect))
+        }
+    }
+
+    fun applySmartReplyQuickChip(chipText: String) {
+        performFeedback()
+        _uiState.update { state ->
+            state.copy(smartReplyStudio = state.smartReplyStudio.copy(instruction = chipText, error = null))
+        }
+    }
+
+    fun generateSmartReplies() {
+        if (_uiState.value.isSensitiveField) return
+        val studio = _uiState.value.smartReplyStudio
+        val isArabic = _preferences.value.appLanguage == AppLanguage.ARABIC
+        if (studio.incomingMessage.isBlank()) {
+            _uiState.update { state ->
+                state.copy(
+                    smartReplyStudio = state.smartReplyStudio.copy(
+                        error = if (isArabic) "الصق الرسالة الواردة أولاً" else "Paste the incoming message first"
+                    )
+                )
+            }
+            return
+        }
+        cancelAiJob()
+        _uiState.update { state ->
+            state.copy(
+                smartReplyStudio = state.smartReplyStudio.copy(
+                    isLoading = true,
+                    error = null,
+                    activeField = null,
+                    results = emptyList()
+                )
+            )
+        }
+        activeAiJob = scope.launch {
+            when (
+                val res = container.conversionRepository.generateSmartReplies(
+                    incomingMessage = studio.incomingMessage,
+                    instruction = studio.instruction,
+                    dialect = studio.dialect,
+                    tone = _preferences.value.selectedTone
+                )
+            ) {
+                is ConversionResult.QuickRepliesSuccess -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            smartReplyStudio = state.smartReplyStudio.copy(
+                                isLoading = false,
+                                results = res.replies,
+                                error = null
+                            )
+                        )
+                    }
+                }
+                is ConversionResult.Error -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            smartReplyStudio = state.smartReplyStudio.copy(
+                                isLoading = false,
+                                error = if (isArabic) res.arabicMessage else res.englishMessage
+                            )
+                        )
+                    }
+                }
+                is ConversionResult.Success -> {
+                    _uiState.update { state ->
+                        state.copy(smartReplyStudio = state.smartReplyStudio.copy(isLoading = false))
+                    }
+                }
+            }
+        }
+    }
+
+    fun insertSmartReply(reply: String) {
+        commitTextDirect(reply)
+        closeOverlay()
+    }
+
+    fun openTranslatorPanel() {
+        if (_uiState.value.isSensitiveField) return
+        performFeedback()
+        val ic = inputConnectionProvider()
+        val selected = ic?.getSelectedText(0)?.toString().orEmpty()
+        val before = ic?.getTextBeforeCursor(4000, 0)?.toString().orEmpty()
+        val after = ic?.getTextAfterCursor(4000, 0)?.toString().orEmpty()
+        val hostText = selected.ifBlank { before + after }.trim()
+        _uiState.update { state ->
+            state.copy(
+                overlayPanel = KeyboardOverlayPanel.TRANSLATOR,
+                translatorState = state.translatorState.copy(
+                    inputText = hostText.ifBlank { state.translatorState.inputText },
+                    isFromClipboard = false,
+                    isEditingInput = false,
+                    error = null,
+                    isLoading = false,
+                    inlineLanguage = state.lastLetterMode
+                )
+            )
+        }
+    }
+
+    fun setTranslatorDirection(direction: TranslationDirection) {
+        performFeedback()
+        _uiState.update { state ->
+            state.copy(translatorState = state.translatorState.copy(direction = direction, error = null))
+        }
+        if (_uiState.value.translatorState.inputText.isNotBlank()) {
+            runTranslation()
+        }
+    }
+
+    fun setTranslatorEditingInput(editing: Boolean) {
+        performFeedback()
+        _uiState.update { state ->
+            state.copy(translatorState = state.translatorState.copy(isEditingInput = editing))
+        }
+    }
+
+    fun toggleTranslatorInlineLanguage() {
+        performFeedback(isSpecial = true)
+        _uiState.update { state ->
+            val next = if (state.translatorState.inlineLanguage == KeyboardMode.ENGLISH) {
+                KeyboardMode.ARABIC
+            } else {
+                KeyboardMode.ENGLISH
+            }
+            state.copy(translatorState = state.translatorState.copy(inlineLanguage = next))
+        }
+    }
+
+    fun onTranslatorInlineKey(key: KeySpec) {
+        performFeedback(isSpecial = key.type != KeyType.CHAR && key.type != KeyType.SPACE)
+        when (key.type) {
+            KeyType.LANGUAGE_SWITCH -> toggleTranslatorInlineLanguage()
+            KeyType.ENTER -> {
+                setTranslatorEditingInput(false)
+                runTranslation()
+            }
+            KeyType.CHAR, KeyType.SPACE, KeyType.BACKSPACE -> {
+                _uiState.update { state ->
+                    val tr = state.translatorState
+                    val cur = tr.inputText
+                    val updated = when (key.type) {
+                        KeyType.CHAR -> cur + key.output
+                        KeyType.SPACE -> "$cur "
+                        KeyType.BACKSPACE -> if (cur.isNotEmpty()) {
+                            cur.dropLast(GraphemeClusterDeleter.deleteCountBeforeCursor(cur))
+                        } else cur
+                        else -> cur
+                    }
+                    state.copy(translatorState = tr.copy(inputText = updated))
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    fun translateHostText() {
+        if (_uiState.value.isSensitiveField) return
+        val ic = inputConnectionProvider()
+        val selected = ic?.getSelectedText(0)?.toString().orEmpty()
+        val before = ic?.getTextBeforeCursor(4000, 0)?.toString().orEmpty()
+        val after = ic?.getTextAfterCursor(4000, 0)?.toString().orEmpty()
+        val hostText = selected.ifBlank { before + after }.trim()
+        _uiState.update { state ->
+            state.copy(
+                translatorState = state.translatorState.copy(
+                    inputText = hostText,
+                    isFromClipboard = false,
+                    isEditingInput = false,
+                    error = if (hostText.isBlank()) {
+                        if (_preferences.value.appLanguage == AppLanguage.ARABIC) "اكتب نصاً في المحادثة أولاً" else "Type text in host field first"
+                    } else null
+                )
+            )
+        }
+        if (hostText.isNotBlank()) runTranslation()
+    }
+
+    fun pasteAndTranslateClipboard() {
+        if (_uiState.value.isSensitiveField) return
+        val clip = readSafeClipboardText()
+        _uiState.update { state ->
+            state.copy(
+                translatorState = state.translatorState.copy(
+                    inputText = clip,
+                    direction = TranslationDirection.AUTO,
+                    isFromClipboard = true,
+                    isEditingInput = false,
+                    error = if (clip.isBlank()) {
+                        if (_preferences.value.appLanguage == AppLanguage.ARABIC) "الحافظة فارغة" else "Clipboard is empty"
+                    } else null
+                )
+            )
+        }
+        if (clip.isNotBlank()) runTranslation()
+    }
+
+    fun runTranslation() {
+        if (_uiState.value.isSensitiveField) return
+        val tr = _uiState.value.translatorState
+        val prefs = _preferences.value
+        val isArabic = prefs.appLanguage == AppLanguage.ARABIC
+        if (tr.inputText.isBlank()) {
+            _uiState.update { state ->
+                state.copy(
+                    translatorState = state.translatorState.copy(
+                        error = if (isArabic) "اكتب أو الصق نصاً للترجمة أولاً" else "Type or paste text to translate first"
+                    )
+                )
+            }
+            return
+        }
+        cancelAiJob()
+        _uiState.update { state ->
+            state.copy(
+                translatorState = state.translatorState.copy(
+                    isLoading = true,
+                    isEditingInput = false,
+                    error = null
+                )
+            )
+        }
+        activeAiJob = scope.launch {
+            when (
+                val res = container.conversionRepository.translateText(
+                    sourceText = tr.inputText,
+                    direction = tr.direction,
+                    dialect = prefs.selectedDialect,
+                    tone = prefs.selectedTone,
+                    autoDiacritics = prefs.autoDiacritics
+                )
+            ) {
+                is ConversionResult.Success -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            translatorState = state.translatorState.copy(
+                                isLoading = false,
+                                resultText = res.text,
+                                error = null
+                            )
+                        )
+                    }
+                }
+                is ConversionResult.Error -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            translatorState = state.translatorState.copy(
+                                isLoading = false,
+                                error = if (isArabic) res.arabicMessage else res.englishMessage
+                            )
+                        )
+                    }
+                }
+                is ConversionResult.QuickRepliesSuccess -> {
+                    _uiState.update { state ->
+                        state.copy(translatorState = state.translatorState.copy(isLoading = false))
+                    }
+                }
+            }
+        }
+    }
+
+    fun replaceHostWithTranslation() {
+        val resultText = _uiState.value.translatorState.resultText
+        if (resultText.isBlank()) return
+        val ic = inputConnectionProvider() ?: return
+        val selected = ic.getSelectedText(0)?.toString().orEmpty()
+        val before = ic.getTextBeforeCursor(4000, 0)?.toString().orEmpty()
+        val after = ic.getTextAfterCursor(4000, 0)?.toString().orEmpty()
+        val isSelection = selected.isNotBlank()
+        applyReplacement(
+            transformed = resultText,
+            isSelection = isSelection,
+            originalText = if (isSelection) selected else (before + after),
+            beforeText = before,
+            afterText = after
+        )
+        _uiState.update {
+            it.copy(
+                canUndoAi = undoStack.canUndo,
+                overlayPanel = KeyboardOverlayPanel.NONE
+            )
+        }
+    }
+
+    fun insertTranslation() {
+        val resultText = _uiState.value.translatorState.resultText
+        if (resultText.isBlank()) return
+        commitTextDirect(resultText)
+        closeOverlay()
+    }
+
+    fun copyTranslation() {
+        val resultText = _uiState.value.translatorState.resultText
+        if (resultText.isBlank()) return
+        lastDismissedClipText = resultText
+        runCatching {
+            clipboardManager?.setPrimaryClip(ClipData.newPlainText("LahjaKey Translation", resultText))
+        }
+        val isArabic = _preferences.value.appLanguage == AppLanguage.ARABIC
+        _uiState.update {
+            it.copy(
+                statusBanner = ImeStatusBanner(
+                    message = if (isArabic) "تم نسخ الترجمة" else "Translation copied",
+                    isError = false
+                )
+            )
         }
     }
 

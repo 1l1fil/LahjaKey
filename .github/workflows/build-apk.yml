@@ -54,10 +54,10 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: ./gradlew testDebugUnitTest --no-daemon --max-workers=2 --stacktrace
 
       - name: Build installable release APK
-        run: ./gradlew assembleRelease --stacktrace
+        run: ./gradlew assembleRelease --no-daemon --max-workers=2 --stacktrace
 
       - name: Stage LahjaKey.apk
         run: |
@@ -68,6 +68,9 @@ jobs:
           unzip -l dist/LahjaKey.apk | grep -q "assets/emojis_full.json"
           unzip -l dist/LahjaKey.apk | grep -q "assets/dictionaries/ar_freq.tsv"
           unzip -l dist/LahjaKey.apk | grep -q "assets/dictionaries/en_freq.tsv"
+          unzip -l dist/LahjaKey.apk | grep -q "assets/dictionaries/context_ngrams_ar.json"
+          unzip -l dist/LahjaKey.apk | grep -q "assets/dictionaries/context_ngrams_en.json"
+          unzip -l dist/LahjaKey.apk | grep -q "assets/dictionaries/emoji_concepts.json"
           unzip -l dist/LahjaKey.apk | grep -q "assets/dialect_lexicon/core_concepts.json"
 
       - name: Upload LahjaKey.apk artifact

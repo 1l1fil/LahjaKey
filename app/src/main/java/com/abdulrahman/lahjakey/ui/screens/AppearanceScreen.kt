@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abdulrahman.lahjakey.AppContainer
 import com.abdulrahman.lahjakey.data.preferences.HeightPreset
+import com.abdulrahman.lahjakey.data.preferences.KeyboardSoundProfile
 import com.abdulrahman.lahjakey.data.preferences.KeyboardThemeId
 import com.abdulrahman.lahjakey.data.preferences.OneHandedMode
 import com.abdulrahman.lahjakey.data.preferences.UserPreferences
@@ -88,6 +89,45 @@ fun AppearanceScreen(
             text = if (ar) "المظهر والإحساس" else "Appearance & Feel",
             style = MaterialTheme.typography.headlineSmall
         )
+
+        // PROMINENT TOP TOGGLE: Key-Press Character Popup Bubble (OFF by default!)
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = palette.accentSoft),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.2.dp, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (ar) "إظهار الحرف المنبثق عند الضغط" else "Key-Press Character Popup",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.keyText
+                    )
+                    Text(
+                        text = if (ar) {
+                            "متوقف افتراضياً لكتابة هادئة وسلسة. تبقى نوافذ الضغط المطوّل (ى ← ئ، ا ← أ إ آ، 1..0، چ پ گ ڤ) تعمل دائماً."
+                        } else {
+                            "OFF by default for distraction-free typing. Long-press variants (ى→ئ, ا→أإآ, 1..0) always stay active."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.keyHintText
+                    )
+                }
+                Switch(
+                    checked = prefs.showKeyPressPopup,
+                    onCheckedChange = { scope.launch { container.preferencesRepository.setShowKeyPressPopup(it) } }
+                )
+            }
+        }
 
         // Live mini-keyboard theme preview (physical LTR matching actual keyboard)
         Card(
@@ -229,6 +269,75 @@ fun AppearanceScreen(
             }
         }
 
+        // Multi-Profile Studio Keyboard Sound Engine (7 profiles with live preview click)
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.6.dp, palette.keyBorder, RoundedCornerShape(16.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (ar) "أصوات المفاتيح (اضغط للمعاينة الفورية)" else "Keyboard Sound Profiles (Tap to Preview)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                KeyboardSoundProfile.entries.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { profile ->
+                            val selected = prefs.soundProfile == profile
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    scope.launch { container.preferencesRepository.setSoundProfile(profile) }
+                                    if (profile != KeyboardSoundProfile.SILENT) {
+                                        container.keyboardSoundEngine.playPreview(profile, prefs.soundVolume)
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = if (ar) profile.arabicLabel else profile.englishLabel,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+                Text(
+                    text = if (ar) "مستوى صوت النقرات: ${(prefs.soundVolume * 100).toInt()}%"
+                    else "Key Sound Volume: ${(prefs.soundVolume * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Slider(
+                    value = prefs.soundVolume,
+                    onValueChange = { vol ->
+                        scope.launch { container.preferencesRepository.setSoundVolume(vol) }
+                    },
+                    onValueChangeFinished = {
+                        if (prefs.soundProfile != KeyboardSoundProfile.SILENT) {
+                            container.keyboardSoundEngine.playPreview(prefs.soundProfile, prefs.soundVolume)
+                        }
+                    },
+                    valueRange = 0.1f..1.0f
+                )
+                SettingToggleRow(
+                    title = if (ar) "احترام الوضع الصامت للجهاز" else "Respect Device Silent / Vibrate Mode",
+                    checked = prefs.respectSilentRinger,
+                    onCheckedChange = { scope.launch { container.preferencesRepository.setRespectSilentRinger(it) } }
+                )
+            }
+        }
+
         SettingToggleRow(
             title = if (ar) "ألوان Material You الديناميكية" else "Material You Dynamic Color",
             subtitle = if (ar) "متوافق مع أندرويد 12+ وأحدث" else "Android 12+ wallpaper-based palette",
@@ -239,12 +348,6 @@ fun AppearanceScreen(
             title = if (ar) "حدود المفاتيح" else "Key Borders",
             checked = prefs.showKeyBorders,
             onCheckedChange = { scope.launch { container.preferencesRepository.setShowKeyBorders(it) } }
-        )
-        SettingToggleRow(
-            title = if (ar) "إظهار الحرف المنبثق عند الضغط" else "Key-press popup preview",
-            subtitle = if (ar) "تبقى نوافذ الضغط المطوّل (أ إ آ / 1..0 / چ پ گ ڤ) تعمل دائماً" else "Long-press variant popups always remain active",
-            checked = prefs.showKeyPressPopup,
-            onCheckedChange = { scope.launch { container.preferencesRepository.setShowKeyPressPopup(it) } }
         )
         SettingToggleRow(
             title = if (ar) "صف الأرقام الدائم فوق الحروف" else "Dedicated Numbers Row",
@@ -263,11 +366,6 @@ fun AppearanceScreen(
             subtitle = if (ar) "اختياري لتجنب تكرار أزرار شريط التنقل في أندرويد 16" else "Optional to avoid duplicating Android 16 nav bar icons",
             checked = prefs.showBottomSystemStrip,
             onCheckedChange = { scope.launch { container.preferencesRepository.setShowBottomSystemStrip(it) } }
-        )
-        SettingToggleRow(
-            title = if (ar) "صوت نقر خفيف للمفاتيح" else "Subtle Key Click Sound",
-            checked = prefs.keyClickSound,
-            onCheckedChange = { scope.launch { container.preferencesRepository.setKeyClickSound(it) } }
         )
         SettingToggleRow(
             title = if (ar) "تقسيم الكيبورد للأجهزة اللوحية" else "Tablet Split Keyboard (≥ 600dp)",
@@ -293,6 +391,18 @@ fun AppearanceScreen(
             value = prefs.keyRowHeightDp.toFloat(),
             onValueChange = { scope.launch { container.preferencesRepository.setKeyRowHeightDp(it.toInt()) } },
             valueRange = UserPreferences.MIN_ROW_HEIGHT_DP.toFloat()..UserPreferences.MAX_ROW_HEIGHT_DP.toFloat()
+        )
+
+        // Fast long-press delay slider (150ms–400ms, default 200ms)
+        Text(
+            text = if (ar) "سرعة فتح بدائل الضغط المطوّل (ى ← ئ): ${prefs.longPressDelayMs}ms"
+            else "Long-Press Delay (ى→ئ): ${prefs.longPressDelayMs}ms",
+            style = MaterialTheme.typography.titleSmall
+        )
+        Slider(
+            value = prefs.longPressDelayMs.toFloat(),
+            onValueChange = { scope.launch { container.preferencesRepository.setLongPressDelayMs(it.toInt()) } },
+            valueRange = UserPreferences.MIN_LONG_PRESS_DELAY_MS.toFloat()..UserPreferences.MAX_LONG_PRESS_DELAY_MS.toFloat()
         )
 
         // Bottom gesture safe spacing (0dp-36dp)

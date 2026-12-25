@@ -70,7 +70,7 @@ object KeyboardLayouts {
             KeySpec("ar_hamza", "ء", longPressOptions = listOf("أ", "إ", "آ", "ؤ", "ئ")),
             KeySpec("ar_waw_hamza", "ؤ", longPressOptions = listOf("و", "ء", "ئ")),
             KeySpec("ar_ra", "ر", longPressOptions = listOf("ز", "رَ", "رِ", "رُ")),
-            KeySpec("ar_alif_maq", "ى", longPressOptions = listOf("ي", "ئ", "ٱ")),
+            KeySpec("ar_alif_maq", "ى", longPressOptions = listOf("ئ", "ي", "ٱ"), secondaryHint = "ئ"),
             KeySpec("ar_ta_marb", "ة", longPressOptions = listOf("ه", "ت")),
             KeySpec("ar_waw", "و", longPressOptions = listOf("ؤ", "وَ", "وِ", "وُ")),
             KeySpec("ar_zay", "ز", longPressOptions = listOf("ر", "ژ")),

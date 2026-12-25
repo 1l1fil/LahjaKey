@@ -232,3 +232,52 @@ interface EmojiUsageDao {
     suspend fun deleteAll()
 }
 
+@Dao
+interface ContextNgramDao {
+
+    @Query("SELECT * FROM context_ngrams ORDER BY count DESC, lastUsedAt DESC")
+    suspend fun getAll(): List<ContextNgramEntity>
+
+    @Query("SELECT * FROM context_ngrams WHERE contextKey = :contextKey AND nextToken = :nextToken LIMIT 1")
+    suspend fun find(contextKey: String, nextToken: String): ContextNgramEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ContextNgramEntity)
+
+    @Query("DELETE FROM context_ngrams")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface TopicContextDao {
+
+    @Query("SELECT * FROM topic_contexts ORDER BY count DESC, lastUsedAt DESC")
+    suspend fun getAll(): List<TopicContextEntity>
+
+    @Query("SELECT * FROM topic_contexts WHERE topicWord = :topicWord AND targetWord = :targetWord LIMIT 1")
+    suspend fun find(topicWord: String, targetWord: String): TopicContextEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TopicContextEntity)
+
+    @Query("DELETE FROM topic_contexts")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface LearnedEmojiAssociationDao {
+
+    @Query("SELECT * FROM learned_emoji_associations ORDER BY count DESC, lastUsedAt DESC")
+    suspend fun getAll(): List<LearnedEmojiAssociationEntity>
+
+    @Query("SELECT * FROM learned_emoji_associations WHERE triggerNorm = :triggerNorm AND emoji = :emoji LIMIT 1")
+    suspend fun find(triggerNorm: String, emoji: String): LearnedEmojiAssociationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LearnedEmojiAssociationEntity)
+
+    @Query("DELETE FROM learned_emoji_associations")
+    suspend fun deleteAll()
+}
+
+

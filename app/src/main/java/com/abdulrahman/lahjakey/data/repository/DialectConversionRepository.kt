@@ -263,4 +263,204 @@ class DialectConversionRepository(
                 thinkingLevel = prefs.thinkingLevel
             )
         }
+
+    /** Revamped Smart Custom Reply Studio: incoming message + user instruction + dialect (default Iraqi). */
+    suspend fun generateSmartReplies(
+        incomingMessage: String,
+        instruction: String,
+        dialect: ArabicDialect = ArabicDialect.IRAQI,
+        tone: ToneModifier = ToneModifier.NATURAL
+    ): ConversionResult = withContext(Dispatchers.IO) {
+        val cleanIncoming = incomingMessage.trim()
+        if (cleanIncoming.isEmpty()) {
+            return@withContext ConversionResult.Error(
+                type = AiErrorType.BAD_REQUEST,
+                arabicMessage = "الصق الرسالة الواردة أولاً.",
+                englishMessage = "Paste the incoming message first."
+            )
+        }
+        val prefs = prefsRepo.current()
+        val apiKey = prefsRepo.readDecryptedApiKey()
+        if (apiKey.isBlank()) {
+            val fallback = buildOfflineSmartReplies(instruction, dialect)
+            return@withContext ConversionResult.QuickRepliesSuccess(fallback, latencyMs = 0L, approxTokens = 0)
+        }
+        val payload = PromptBuilder.buildSmartReply(
+            incomingMessage = cleanIncoming,
+            instruction = instruction,
+            dialect = dialect,
+            tone = tone,
+            unfilteredSlangMode = prefs.unfilteredSlangMode
+        )
+        when (
+            val apiResult = geminiClient.generateContent(
+                apiKey = apiKey,
+                modelId = prefs.resolvedModelId,
+                payload = payload,
+                thinkingLevel = prefs.thinkingLevel,
+                unfilteredSlangMode = prefs.unfilteredSlangMode
+            )
+        ) {
+            is GeminiApiResult.Success -> {
+                prefsRepo.recordApiUsage(apiResult.approxTokens)
+                val replies = GeminiResponseParser.parseQuickReplies(apiResult.text)
+                if (replies.isEmpty()) {
+                    ConversionResult.QuickRepliesSuccess(buildOfflineSmartReplies(instruction, dialect), apiResult.latencyMs, apiResult.approxTokens)
+                } else {
+                    ConversionResult.QuickRepliesSuccess(replies, apiResult.latencyMs, apiResult.approxTokens)
+                }
+            }
+            is GeminiApiResult.Error -> {
+                if (prefs.conversionMode == ConversionMode.AUTO) {
+                    ConversionResult.QuickRepliesSuccess(buildOfflineSmartReplies(instruction, dialect), 0L, 0)
+                } else {
+                    ConversionResult.Error(apiResult.type, apiResult.arabicMessage, apiResult.englishMessage)
+                }
+            }
+        }
+    }
+
+    /** True bidirectional translator supporting AUTO, AR_TO_EN, and EN_TO_AR (even long paragraphs). */
+    suspend fun translateText(
+        sourceText: String,
+        direction: com.abdulrahman.lahjakey.domain.model.TranslationDirection,
+        dialect: ArabicDialect,
+        tone: ToneModifier,
+        autoDiacritics: Boolean
+    ): ConversionResult = withContext(Dispatchers.IO) {
+        val clean = sourceText.trim()
+        if (clean.isEmpty()) {
+            return@withContext ConversionResult.Error(
+                type = AiErrorType.BAD_REQUEST,
+                arabicMessage = "اكتب أو الصق نصاً للترجمة أولاً.",
+                englishMessage = "Type or paste text to translate first."
+            )
+        }
+        val prefs = prefsRepo.current()
+        val apiKey = prefsRepo.readDecryptedApiKey()
+        if (apiKey.isBlank()) {
+            return@withContext ConversionResult.Error(
+                type = AiErrorType.MISSING_API_KEY,
+                arabicMessage = "أضف مفتاح Gemini API في الإعدادات لاستخدام الترجمة الفورية.",
+                englishMessage = "Add your Gemini API key in Settings to use instant translation."
+            )
+        }
+        val payload = PromptBuilder.buildTranslation(
+            text = clean,
+            direction = direction,
+            dialect = dialect,
+            tone = tone,
+            autoDiacritics = autoDiacritics,
+            unfilteredSlangMode = prefs.unfilteredSlangMode
+        )
+        when (
+            val apiResult = geminiClient.generateContent(
+                apiKey = apiKey,
+                modelId = prefs.resolvedModelId,
+                payload = payload,
+                thinkingLevel = prefs.thinkingLevel,
+                unfilteredSlangMode = prefs.unfilteredSlangMode
+            )
+        ) {
+            is GeminiApiResult.Success -> {
+                prefsRepo.recordApiUsage(apiResult.approxTokens)
+                ConversionResult.Success(
+                    text = apiResult.text,
+                    source = ResultSource.API,
+                    latencyMs = apiResult.latencyMs,
+                    approxTokens = apiResult.approxTokens
+                )
+            }
+            is GeminiApiResult.Error -> {
+                ConversionResult.Error(apiResult.type, apiResult.arabicMessage, apiResult.englishMessage)
+            }
+        }
+    }
+
+    /** Optional on-demand ✨ AI Sentence Complete continuation. */
+    suspend fun completeSentence(
+        sentencePrefix: String,
+        dialect: ArabicDialect,
+        tone: ToneModifier
+    ): ConversionResult = withContext(Dispatchers.IO) {
+        val clean = sentencePrefix.trim()
+        if (clean.isEmpty()) {
+            return@withContext ConversionResult.Error(
+                AiErrorType.BAD_REQUEST,
+                "اكتب بداية الجملة أولاً.",
+                "Type the start of a sentence first."
+            )
+        }
+        val prefs = prefsRepo.current()
+        val apiKey = prefsRepo.readDecryptedApiKey()
+        if (apiKey.isBlank()) {
+            return@withContext ConversionResult.Error(
+                AiErrorType.MISSING_API_KEY,
+                "أضف مفتاح Gemini API لاستخدام إكمال الجملة.",
+                "Add your Gemini API key to use sentence completion."
+            )
+        }
+        val payload = PromptBuilder.build(
+            text = clean,
+            action = SmartActionType.COMPLETE_SENTENCE,
+            dialect = dialect,
+            tone = tone,
+            autoDiacritics = false,
+            unfilteredSlangMode = prefs.unfilteredSlangMode
+        )
+        when (
+            val apiResult = geminiClient.generateContent(
+                apiKey = apiKey,
+                modelId = prefs.resolvedModelId,
+                payload = payload,
+                thinkingLevel = prefs.thinkingLevel,
+                unfilteredSlangMode = prefs.unfilteredSlangMode
+            )
+        ) {
+            is GeminiApiResult.Success -> {
+                prefsRepo.recordApiUsage(apiResult.approxTokens)
+                ConversionResult.Success(
+                    text = apiResult.text.trim(),
+                    source = ResultSource.API,
+                    latencyMs = apiResult.latencyMs,
+                    approxTokens = apiResult.approxTokens
+                )
+            }
+            is GeminiApiResult.Error -> {
+                ConversionResult.Error(apiResult.type, apiResult.arabicMessage, apiResult.englishMessage)
+            }
+        }
+    }
+
+    private fun buildOfflineSmartReplies(instruction: String, dialect: ArabicDialect): List<String> {
+        val inst = instruction.lowercase()
+        val isIraqi = dialect == ArabicDialect.IRAQI
+        return when {
+            "اعتذ" in inst || "رفض" in inst || "أرفض" in inst -> if (isIraqi) {
+                listOf("آسف حبيبي والله ما اكدر هالمرة 🙏", "اعتذر منك كلش، غير يوم ان شاء الله", "والله جان ودي بس عندي ظرف طارئ")
+            } else {
+                listOf("أعتذر منك جداً، لن أتمكن هذه المرة 🙏", "للأسف عندي التزام، إن شاء الله مرة ثانية", "حقك علي، وقت آخر بإذن الله")
+            }
+            "مزح" in inst || "ضحك" in inst -> if (isIraqi) {
+                listOf("ههههه خوش حجي والله، تم! 😂", "عوفيك من السالفة هسه، باجر نشوفك 😉", "يلا لعد العشا عليك المرة الجاية 🤣")
+            } else {
+                listOf("هههه تمام اتفقنا بس العشا عليك 😂", "خليها مفاجأة لباجر 😉", "موافق بس بدون تأخير 🤣")
+            }
+            "رومان" in inst || "داف" in inst || "حب" in inst -> if (isIraqi) {
+                listOf("فديتك يا عمري، كلامك يرد الروح ❤️", "اشتاقيتلك كلش يا أغلى إنسان 🫂", "الله لا يحرمني منك حبيبي 💕")
+            } else {
+                listOf("كلامك يسعد قلبي جداً ❤️", "أشتاق إليك كثيراً 🫂", "وجودك نعمة في حياتي 💕")
+            }
+            "موافق" in inst || "اي" in inst || "نعم" in inst -> if (isIraqi) {
+                listOf("تمام حبيبي اتفقنا 👍", "ماشي على راسي، باجر ان شاء الله", "أكيد، بس كلي الوقت والمكان")
+            } else {
+                listOf("تمام، موافق إن شاء الله 👍", "حاضر، أخبرني بالوقت المناسب", "بالتأكيد، اتفقنا")
+            }
+            else -> if (isIraqi) {
+                listOf("هلا حبيبي، تمام ان شاء الله 👍", "تسلم يا غالي، عاشت ايدك", "ماشي خلي نتواصل بعد شوية")
+            } else {
+                listOf("أهلاً بك، تمام إن شاء الله 👍", "شكراً لك، يعطيك العافية", "حاضر، نتواصل لاحقاً")
+            }
+        }
+    }
 }

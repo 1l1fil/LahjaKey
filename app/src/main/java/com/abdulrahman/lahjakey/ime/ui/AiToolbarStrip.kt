@@ -26,9 +26,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -47,6 +49,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,7 +68,7 @@ import com.abdulrahman.lahjakey.ui.theme.KeyboardPalette
 /**
  * Clean Gboard-style 46dp top toolbar with fixed height so key row coordinates NEVER shift:
  *   LEFT   -> Microphone (Voice Input)
- *   CENTER -> 3-slot suggestions separated by vertical dividers (or inline AI status / preview controls)
+ *   CENTER -> 3-slot suggestions separated by vertical dividers (or clipboard pill / inline AI status)
  *   RIGHT  -> 4-squares Features Hub icon (⊞)
  */
 @Composable
@@ -78,6 +81,10 @@ fun AiToolbarStrip(
     onSelectDialect: (ArabicDialect) -> Unit,
     onApplyTypingSuggestion: (SuggestionItem) -> Unit,
     onApplyShortcutSuggestion: () -> Unit,
+    onPasteQuickClipboard: () -> Unit = {},
+    onDismissQuickClipboard: () -> Unit = {},
+    onApplySmartEmoji: (String) -> Unit = {},
+    onCompleteSentence: () -> Unit = {},
     onUndoAi: () -> Unit,
     onCancelAi: () -> Unit,
     onAcceptPreview: () -> Unit,
@@ -382,46 +389,131 @@ fun AiToolbarStrip(
                             }
                         }
 
+                        state.isAtWordBoundary && state.clipboardQuickPaste != null -> {
+                            val clip = state.clipboardQuickPaste
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.accentSoft.copy(alpha = 0.72f))
+                                    .border(0.6.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onPasteQuickClipboard)
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentPaste,
+                                    contentDescription = "Quick Paste",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = clip.preview,
+                                    color = palette.keyText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFamily = IbmPlexSansArabic,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss clip",
+                                    tint = palette.keyHintText,
+                                    modifier = Modifier
+                                        .size(17.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onDismissQuickClipboard)
+                                )
+                            }
+                        }
+
                         else -> {
-                            // Default clean 3-slot suggestion bar separated by thin vertical dividers (|)
+                            // Default clean 3-slot suggestion bar + optional smart emoji & ✨ sentence-complete chips
                             val slots = state.typingSuggestions.take(3)
+                            val showSmartEmoji = prefs.smartEmojiSuggestionsEnabled && state.smartEmojiSuggestion != null
+                            val showSentenceComplete = prefs.smartSentenceCompleteEnabled &&
+                                prefs.hasApiKey &&
+                                state.wordCountInSentence >= 3
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                slots.forEachIndexed { idx, suggestion ->
-                                    if (idx > 0) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    slots.forEachIndexed { idx, suggestion ->
+                                        if (idx > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .height(18.dp)
+                                                    .background(palette.divider)
+                                            )
+                                        }
+                                        val isPrimary = suggestion.isPrimaryHighlight
                                         Box(
                                             modifier = Modifier
-                                                .width(1.dp)
-                                                .height(18.dp)
-                                                .background(palette.divider)
-                                        )
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .padding(horizontal = 2.dp, vertical = 5.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    if (isPrimary) palette.accentSoft.copy(alpha = 0.55f)
+                                                    else Color.Transparent
+                                                )
+                                                .clickable { onApplyTypingSuggestion(suggestion) }
+                                                .padding(horizontal = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = suggestion.word,
+                                                color = if (isPrimary) palette.keyText else palette.keyHintText,
+                                                fontSize = if (isPrimary) 13.5.sp else 12.5.sp,
+                                                fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Normal,
+                                                fontFamily = IbmPlexSansArabic,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
                                     }
-                                    val isPrimary = suggestion.isPrimaryHighlight
+                                }
+                                if (showSmartEmoji) {
+                                    val emoji = state.smartEmojiSuggestion ?: ""
                                     Box(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 2.dp, vertical = 5.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                if (isPrimary) palette.accentSoft.copy(alpha = 0.55f)
-                                                else Color.Transparent
-                                            )
-                                            .clickable { onApplyTypingSuggestion(suggestion) }
-                                            .padding(horizontal = 4.dp),
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.chipSurface)
+                                            .clickable { onApplySmartEmoji(emoji) },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = suggestion.word,
-                                            color = if (isPrimary) palette.keyText else palette.keyHintText,
-                                            fontSize = if (isPrimary) 14.sp else 13.sp,
-                                            fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Normal,
-                                            fontFamily = IbmPlexSansArabic,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
+                                            text = emoji,
+                                            fontSize = 19.sp,
+                                            fontFamily = FontFamily.Default
+                                        )
+                                    }
+                                }
+                                if (showSentenceComplete) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(palette.accentSoft)
+                                            .clickable(onClick = onCompleteSentence),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = "Complete sentence",
+                                            tint = palette.accent,
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }

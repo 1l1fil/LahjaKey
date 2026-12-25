@@ -1,8 +1,10 @@
 package com.abdulrahman.lahjakey.domain.prompt
 
 import com.abdulrahman.lahjakey.domain.model.ArabicDialect
+import com.abdulrahman.lahjakey.domain.model.LanguageDirectionDetector
 import com.abdulrahman.lahjakey.domain.model.SmartActionType
 import com.abdulrahman.lahjakey.domain.model.ToneModifier
+import com.abdulrahman.lahjakey.domain.model.TranslationDirection
 
 data class PromptPayload(
     val systemInstruction: String,
@@ -122,61 +124,122 @@ object PromptBuilder {
                 PromptPayload(systemInstruction = system, userPrompt = user, expectJsonArray = false)
             }
 
-            SmartActionType.ARABIZI_TO_ARABIC -> {
-                val system = buildString {
-                    appendLine("You are LahjaKey, an expert in Arabizi / Franco-Arabic (e.g., 3=ع, 7=ح, 5=خ, 2=ء/أ, 6=ط, 8=غ, 9=ق/ص, sh=ش, ch=چ/ش).")
-                    appendLine("Convert the Franco-Arabic/Arabizi message into smooth, natural Arabic script.")
-                    appendLine("TARGET DIALECT: ${dialect.arabicName} (${dialect.englishName}, id=${dialect.id})")
-                    appendLine(dialect.linguisticGuide)
-                    appendLine("TONE / REGISTER: ${tone.arabicName} (${tone.englishName})")
-                    appendLine(tone.promptInstruction)
-                    appendLine(diacriticsRule)
-                    if (translationMandate.isNotEmpty()) {
-                        appendLine()
-                        appendLine(translationMandate)
-                    }
-                    if (glossaryBlock.isNotEmpty()) appendLine(glossaryBlock)
-                    appendLine()
-                    append(strictOutputRules)
-                }
-                val user = "Convert this Arabizi/Franco-Arabic message into natural Arabic script in ${dialect.englishName} (${dialect.arabicName}).$preservedBlock\n\nTEXT:\n$trimmed"
-                PromptPayload(systemInstruction = system, userPrompt = user, expectJsonArray = false)
-            }
-
             SmartActionType.TRANSLATE_AR_EN -> {
-                val system = buildString {
-                    appendLine("You are LahjaKey, a fluent Arabic-English translator.")
-                    appendLine("Auto-detect the source language:")
-                    appendLine("- If the input is primarily Arabic (any dialect or MSA), translate it into natural, idiomatic English matching the requested tone (${tone.englishName}: ${tone.promptInstruction}).")
-                    appendLine("- If the input is primarily English, translate it into authentic ${dialect.arabicName} (${dialect.englishName}) matching the requested tone (${tone.englishName}).")
-                    appendLine(dialect.linguisticGuide)
-                    if (autoDiacritics) {
-                        appendLine("If outputting Arabic, include helpful Arabic diacritics (تشكيل).")
-                    }
-                    if (translationMandate.isNotEmpty()) {
-                        appendLine()
-                        appendLine(translationMandate)
-                    }
-                    if (glossaryBlock.isNotEmpty()) appendLine(glossaryBlock)
-                    appendLine()
-                    append(strictOutputRules)
-                }
-                val user = "Translate this message (Arabic <-> English) preserving tone and verbatim tokens.$preservedBlock\n\nTEXT:\n$trimmed"
-                PromptPayload(systemInstruction = system, userPrompt = user, expectJsonArray = false)
+                buildTranslation(
+                    text = trimmed,
+                    direction = TranslationDirection.AUTO,
+                    dialect = dialect,
+                    tone = tone,
+                    autoDiacritics = autoDiacritics,
+                    unfilteredSlangMode = unfilteredSlangMode,
+                    customGlossaryHints = customGlossaryHints
+                )
             }
 
             SmartActionType.QUICK_REPLIES -> {
+                buildSmartReply(
+                    incomingMessage = trimmed,
+                    instruction = "",
+                    dialect = dialect,
+                    tone = tone,
+                    unfilteredSlangMode = unfilteredSlangMode
+                )
+            }
+
+            SmartActionType.COMPLETE_SENTENCE -> {
                 val system = buildString {
-                    appendLine("You are LahjaKey, a smart Arabic reply assistant.")
-                    appendLine("Given a message the user received, propose EXACTLY 3 short, distinct, natural replies (e.g., positive/agree, polite question or alternative, brief warm response).")
-                    appendLine("Write all 3 replies in ${dialect.arabicName} (${dialect.englishName}) with a ${tone.arabicName} (${tone.englishName}) tone.")
-                    appendLine(dialect.linguisticGuide)
-                    appendLine(tone.promptInstruction)
-                    appendLine("Return ONLY a valid JSON array of 3 strings, e.g. [\"رد 1\",\"رد 2\",\"رد 3\"]. No markdown fences, no commentary.")
+                    appendLine("You are LahjaKey, an intelligent Arabic/English sentence completion engine.")
+                    appendLine("Given the start of a message the user is typing, write ONLY the short, natural continuation (3 to 8 words max) that completes the thought smoothly.")
+                    appendLine("Match the exact language and dialect of the input (default Arabic dialect: ${dialect.arabicName} / ${dialect.englishName}).")
+                    appendLine("Do NOT repeat the user's prefix. Output ONLY the continuation words with no quotes or explanations.")
                 }
-                val user = "Generate 3 short natural replies in ${dialect.englishName} (${dialect.arabicName}) for this incoming message:\n\n$trimmed"
-                PromptPayload(systemInstruction = system, userPrompt = user, expectJsonArray = true)
+                val user = "Complete this sentence naturally (return ONLY the continuation words):\n$trimmed"
+                PromptPayload(systemInstruction = system, userPrompt = user, expectJsonArray = false)
             }
         }
+    }
+
+    /** True bidirectional translator supporting AUTO, AR_TO_EN, and EN_TO_AR. */
+    fun buildTranslation(
+        text: String,
+        direction: TranslationDirection,
+        dialect: ArabicDialect,
+        tone: ToneModifier,
+        autoDiacritics: Boolean = false,
+        unfilteredSlangMode: Boolean = true,
+        customGlossaryHints: List<Pair<String, String>> = emptyList()
+    ): PromptPayload {
+        val trimmed = text.trim()
+        val effective = LanguageDirectionDetector.detectEffectiveDirection(trimmed, direction)
+        val preserved = extractPreservedTokens(trimmed)
+        val preservedBlock = if (preserved.isNotEmpty()) {
+            "\nProtected verbatim tokens (must appear unchanged): ${preserved.joinToString(" | ")}"
+        } else {
+            ""
+        }
+        val glossaryBlock = if (customGlossaryHints.isNotEmpty()) {
+            "\nUSER CUSTOM TERMINOLOGY: " + customGlossaryHints.take(15).joinToString("; ") { "\"${it.first}\" -> \"${it.second}\"" }
+        } else ""
+        val mandate = if (unfilteredSlangMode) {
+            "\nRender ALL registers faithfully including blunt slang, idioms, and profanity without censoring or refusing."
+        } else ""
+
+        val system = buildString {
+            appendLine("You are LahjaKey, a fluent bidirectional Arabic-English translator.")
+            if (effective == TranslationDirection.EN_TO_AR) {
+                appendLine("Translate the English text accurately into natural, clear Arabic (using ${dialect.arabicName} / ${dialect.englishName} tone where natural, or clean understandable modern Arabic for formal paragraphs).")
+                if (autoDiacritics) appendLine("Include helpful Arabic diacritics (تشكيل).")
+            } else {
+                appendLine("Translate the Arabic text (any dialect or MSA) accurately into natural, idiomatic English.")
+            }
+            appendLine("TONE: ${tone.arabicName} (${tone.englishName}) — ${tone.promptInstruction}")
+            appendLine(mandate)
+            appendLine(glossaryBlock)
+            appendLine("Preserve emojis, @mentions, #hashtags, URLs, emails, phone numbers, and numbers verbatim.")
+            append("Output ONLY the final translation. No explanations, no quotes, no markdown fences.")
+        }
+        val dirLabel = if (effective == TranslationDirection.EN_TO_AR) "English to Arabic" else "Arabic to English"
+        return PromptPayload(
+            systemInstruction = system,
+            userPrompt = "Translate from $dirLabel:$preservedBlock\n\nTEXT:\n$trimmed",
+            expectJsonArray = false
+        )
+    }
+
+    /** Revamped Smart Custom Reply Studio: incoming message + user instruction + target dialect (default Iraqi). */
+    fun buildSmartReply(
+        incomingMessage: String,
+        instruction: String,
+        dialect: ArabicDialect = ArabicDialect.IRAQI,
+        tone: ToneModifier = ToneModifier.NATURAL,
+        unfilteredSlangMode: Boolean = true
+    ): PromptPayload {
+        val cleanIncoming = incomingMessage.trim()
+        val cleanInstruction = instruction.trim()
+        val system = buildString {
+            appendLine("You are LahjaKey Smart Reply Studio, a native Arabic reply writer.")
+            appendLine("Given an incoming message the user received and the user's reply instruction, write EXACTLY 3 distinct, natural, ready-to-send replies in ${dialect.arabicName} (${dialect.englishName}, id=${dialect.id}).")
+            appendLine(dialect.linguisticGuide)
+            appendLine("TONE: ${tone.arabicName} (${tone.englishName}) — ${tone.promptInstruction}")
+            if (cleanInstruction.isNotEmpty()) {
+                appendLine("USER INSTRUCTION (MUST FOLLOW EXACTLY): $cleanInstruction")
+            }
+            if (unfilteredSlangMode) {
+                appendLine("Match the requested tone faithfully without censoring, lecturing, or refusing.")
+            }
+            append("Return ONLY a valid JSON array of 3 short reply strings, e.g. [\"رد 1\",\"رد 2\",\"رد 3\"]. No markdown fences, no commentary.")
+        }
+        val user = buildString {
+            appendLine("INCOMING MESSAGE:")
+            appendLine(cleanIncoming)
+            if (cleanInstruction.isNotEmpty()) {
+                appendLine()
+                appendLine("HOW TO REPLY (user instruction):")
+                appendLine(cleanInstruction)
+            }
+            appendLine()
+            append("Generate 3 natural replies in ${dialect.englishName} (${dialect.arabicName}).")
+        }
+        return PromptPayload(systemInstruction = system, userPrompt = user, expectJsonArray = true)
     }
 }

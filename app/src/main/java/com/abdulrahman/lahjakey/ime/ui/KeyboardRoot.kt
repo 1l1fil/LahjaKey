@@ -74,6 +74,10 @@ fun KeyboardRoot(controller: ImeController) {
                 onSelectDialect = { controller.selectDialect(it, convertImmediately = true) },
                 onApplyTypingSuggestion = controller::applyTypingSuggestion,
                 onApplyShortcutSuggestion = controller::applyShortcutSuggestion,
+                onPasteQuickClipboard = controller::pasteQuickClipboard,
+                onDismissQuickClipboard = controller::dismissQuickClipboard,
+                onApplySmartEmoji = controller::applySmartEmoji,
+                onCompleteSentence = controller::triggerSmartSentenceComplete,
                 onUndoAi = controller::undoLastAiConversion,
                 onCancelAi = controller::cancelAiJob,
                 onAcceptPreview = controller::acceptPreview,
@@ -99,11 +103,13 @@ fun KeyboardRoot(controller: ImeController) {
                         heightDp = exactGridHeightDp,
                         onOpenPanel = controller::openOverlay,
                         onTriggerAction = { controller.triggerAiAction(it) },
-                        onTriggerQuickReplies = controller::triggerQuickRepliesFromClipboard,
+                        onOpenSmartReplyStudio = controller::openSmartReplyStudio,
+                        onOpenTranslator = controller::openTranslatorPanel,
                         onToggleDiacritics = controller::toggleAutoDiacritics,
                         onCycleConversionMode = controller::cycleConversionMode,
                         onCycleOneHanded = controller::cycleOneHandedMode,
                         onToggleKeyPressPopup = controller::toggleKeyPressPopup,
+                        onCycleSoundProfile = controller::cycleSoundProfile,
                         onOpenSettings = controller::openSettings,
                         onClose = controller::closeOverlay
                     )
@@ -180,6 +186,35 @@ fun KeyboardRoot(controller: ImeController) {
                         onSelect = controller::selectTone,
                         onClose = controller::closeOverlay
                     )
+                    KeyboardOverlayPanel.SMART_REPLY_STUDIO -> SmartReplyStudioPanel(
+                        studio = state.smartReplyStudio,
+                        isArabicUi = isArabicUi,
+                        palette = palette,
+                        heightDp = exactGridHeightDp,
+                        onPasteIncoming = controller::pasteIntoSmartReplyIncoming,
+                        onEditField = controller::setSmartReplyActiveField,
+                        onInlineKey = controller::onSmartReplyInlineKey,
+                        onSelectDialect = controller::setSmartReplyDialect,
+                        onApplyQuickChip = controller::applySmartReplyQuickChip,
+                        onGenerate = controller::generateSmartReplies,
+                        onInsertReply = controller::insertSmartReply,
+                        onClose = controller::closeOverlay
+                    )
+                    KeyboardOverlayPanel.TRANSLATOR -> TranslatorPanel(
+                        translator = state.translatorState,
+                        isArabicUi = isArabicUi,
+                        palette = palette,
+                        heightDp = exactGridHeightDp,
+                        onSelectDirection = controller::setTranslatorDirection,
+                        onTranslateHost = controller::translateHostText,
+                        onPasteAndTranslate = controller::pasteAndTranslateClipboard,
+                        onSetEditing = controller::setTranslatorEditingInput,
+                        onInlineKey = controller::onTranslatorInlineKey,
+                        onCopyResult = controller::copyTranslation,
+                        onInsertResult = controller::insertTranslation,
+                        onReplaceHost = controller::replaceHostWithTranslation,
+                        onClose = controller::closeOverlay
+                    )
                     KeyboardOverlayPanel.NONE -> KeyboardGrid(
                         mode = state.mode,
                         shiftState = state.shiftState,
@@ -187,6 +222,7 @@ fun KeyboardRoot(controller: ImeController) {
                         showKeyBorders = prefs.showKeyBorders,
                         showKeyPressPopup = prefs.showKeyPressPopup,
                         spacebarSwipeMode = prefs.spacebarSwipeMode,
+                        longPressDelayMs = prefs.longPressDelayMs,
                         smartEnterAction = state.smartEnterAction,
                         rowHeightDp = prefs.keyRowHeightDp,
                         isSplitTablet = isSplitTablet,
@@ -200,8 +236,8 @@ fun KeyboardRoot(controller: ImeController) {
                         onBackspaceHoldEnd = controller::stopRepeatDelete,
                         onBackspaceWordDelete = controller::deletePreviousWordWithUndo,
                         onEnterLongPressNewline = { controller.handleEnter(forceNewline = true) },
-                        onSwitchLanguageDirect = { controller.switchLetterLanguage(it) },
-                        onSwitchSystemIme = controller::switchSystemIme,
+                        onKeyTouchOffset = controller::onKeyTouchOffset,
+                        onHapticTick = controller::triggerHapticTick,
                         modifier = contentModifier
                     )
                 }

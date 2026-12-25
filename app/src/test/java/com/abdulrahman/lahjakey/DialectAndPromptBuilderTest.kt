@@ -94,7 +94,7 @@ class DialectAndPromptBuilderTest {
     }
 
     @Test
-    fun arabiziAndSpellingPromptsContainActionSpecificRules() {
+    fun spellingTranslationSmartReplyAndCompletionPromptsWorkWithoutArabizi() {
         val spelling = PromptBuilder.build(
             text = "آني هسا رايح للجامعه",
             action = SmartActionType.FIX_SPELLING_GRAMMAR,
@@ -104,22 +104,34 @@ class DialectAndPromptBuilderTest {
         )
         assertTrue(spelling.systemInstruction.contains("do NOT convert it to MSA"))
 
-        val arabizi = PromptBuilder.build(
-            text = "3afwan habibi shlonak",
-            action = SmartActionType.ARABIZI_TO_ARABIC,
+        val autoTranslate = PromptBuilder.buildTranslation(
+            text = "Hello my friend, how are you doing today?",
+            direction = com.abdulrahman.lahjakey.domain.model.TranslationDirection.AUTO,
             dialect = ArabicDialect.IRAQI,
-            tone = ToneModifier.FRIENDLY,
-            autoDiacritics = false
+            tone = ToneModifier.NATURAL,
+            autoDiacritics = false,
+            unfilteredSlangMode = true
         )
-        assertTrue(arabizi.systemInstruction.contains("Arabizi"))
+        assertTrue(autoTranslate.systemInstruction.contains("Arabic"))
 
-        val translate = PromptBuilder.build(
-            text = "Hello my friend",
-            action = SmartActionType.TRANSLATE_AR_EN,
-            dialect = ArabicDialect.SYRIAN,
-            tone = ToneModifier.WARM,
+        val smartReply = PromptBuilder.buildSmartReply(
+            incomingMessage = "تجي اليوم نطلع؟",
+            instruction = "اعتذر منه بأدب",
+            dialect = ArabicDialect.IRAQI,
+            tone = ToneModifier.NATURAL,
+            unfilteredSlangMode = true
+        )
+        assertTrue(smartReply.expectJsonArray)
+        assertTrue(smartReply.systemInstruction.contains("Iraqi"))
+        assertTrue(smartReply.userPrompt.contains("اعتذر منه بأدب"))
+
+        val completion = PromptBuilder.build(
+            text = "اليوم الجو حلو كلش وأحب",
+            action = SmartActionType.COMPLETE_SENTENCE,
+            dialect = ArabicDialect.IRAQI,
+            tone = ToneModifier.NATURAL,
             autoDiacritics = false
         )
-        assertTrue(translate.systemInstruction.contains("Syrian"))
+        assertTrue(completion.systemInstruction.contains("continuation"))
     }
 }

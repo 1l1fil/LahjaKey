@@ -3,9 +3,35 @@ package com.abdulrahman.lahjakey.domain.model
 enum class SmartActionType(val id: String) {
     CONVERT_DIALECT("convert_dialect"),
     FIX_SPELLING_GRAMMAR("fix_spelling_grammar"),
-    ARABIZI_TO_ARABIC("arabizi_to_arabic"),
     TRANSLATE_AR_EN("translate_ar_en"),
-    QUICK_REPLIES("quick_replies")
+    QUICK_REPLIES("smart_reply"),
+    COMPLETE_SENTENCE("complete_sentence")
+}
+
+enum class TranslationDirection(
+    val id: String,
+    val arabicLabel: String,
+    val englishLabel: String
+) {
+    AUTO("auto", "تلقائي (Auto)", "Auto"),
+    AR_TO_EN("ar_to_en", "عربي ← إنجليزي", "AR → EN"),
+    EN_TO_AR("en_to_ar", "إنجليزي ← عربي", "EN → AR")
+}
+
+object LanguageDirectionDetector {
+    /** Detects effective translation target direction for AUTO, AR_TO_EN, or EN_TO_AR modes. */
+    fun detectEffectiveDirection(text: String, selected: TranslationDirection): TranslationDirection {
+        if (selected != TranslationDirection.AUTO) return selected
+        var arabicLetters = 0
+        var latinLetters = 0
+        for (ch in text) {
+            when {
+                ch in '\u0600'..'\u06FF' -> arabicLetters++
+                ch in 'a'..'z' || ch in 'A'..'Z' -> latinLetters++
+            }
+        }
+        return if (latinLetters > arabicLetters) TranslationDirection.EN_TO_AR else TranslationDirection.AR_TO_EN
+    }
 }
 
 enum class ModelPreset(

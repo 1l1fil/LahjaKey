@@ -146,6 +146,52 @@ fun SettingsScreen(
                     onCheckedChange = { scope.launch { container.preferencesRepository.setAutoCorrectOnSpace(it) } }
                 )
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (ar) "اقتراح الإيموجيات الذكية حسب السياق" else "Smart Contextual Emoji Suggestions",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (ar) "يقترح إيموجيات مطابقة لكلامك أو مشاعرك محلياً بدون إنترنت (بدون حذف النص)."
+                        else "Suggests matching emojis offline across all 9 categories without erasing text.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = prefs.smartEmojiSuggestionsEnabled,
+                    onCheckedChange = { scope.launch { container.preferencesRepository.setSmartEmojiSuggestionsEnabled(it) } }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (ar) "زر ✨ لإكمال الجملة بالذكاء الاصطناعي" else "✨ AI Sentence Complete Chip",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (ar) "يظهر فقط بعد 3 كلمات وعند وجود مفتاح Gemini API."
+                        else "Shown only after 3+ words when a Gemini API key is saved.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = prefs.smartSentenceCompleteEnabled,
+                    onCheckedChange = { scope.launch { container.preferencesRepository.setSmartSentenceCompleteEnabled(it) } }
+                )
+            }
             Text(
                 text = if (ar) "سحب شريط المسافة:" else "Spacebar Swipe:",
                 style = MaterialTheme.typography.labelMedium

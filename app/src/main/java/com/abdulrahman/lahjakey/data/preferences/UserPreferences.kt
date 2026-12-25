@@ -68,25 +68,53 @@ enum class OneHandedMode(val id: String) {
     }
 }
 
+enum class KeyboardSoundProfile(
+    val id: String,
+    val arabicLabel: String,
+    val englishLabel: String
+) {
+    SILENT("silent", "صامت (إيقاف)", "Silent (Off)"),
+    SOFT_CLASSIC("soft_classic", "ناعم كلاسيكي", "Soft Classic"),
+    MECHANICAL_THOCK("mechanical_thock", "ميكانيكي ناعم (Thock)", "Mechanical Thock"),
+    MECHANICAL_CLICKY("mechanical_clicky", "ميكانيكي كليكي", "Mechanical Clicky"),
+    TYPEWRITER("typewriter", "آلة كاتبة كلاسيكية", "Vintage Typewriter"),
+    WATER_DROP("water_drop", "قطرة ماء", "Water Drop"),
+    WARM_WOOD("warm_wood", "نقرة خشبية هادئة", "Warm Wood");
+
+    companion object {
+        fun fromId(id: String): KeyboardSoundProfile =
+            entries.firstOrNull { it.id == id } ?: SILENT
+    }
+}
+
 enum class SpacebarSwipeMode(
     val id: String,
     val arabicLabel: String,
     val englishLabel: String
 ) {
-    SWITCH_LANGUAGE(
-        id = "switch_language",
-        arabicLabel = "تبديل اللغة السريع (العربية ↔ الإنجليزية)",
-        englishLabel = "Fast Language Switch (AR ↔ EN)"
+    DUAL_SMART(
+        id = "dual_smart",
+        arabicLabel = "سحب سريع: لغة | ضغط مطوّل: مؤشر",
+        englishLabel = "Fast Swipe: Language | Hold: Cursor"
     ),
     CURSOR_MOVE(
         id = "cursor_move",
         arabicLabel = "تحريك المؤشر (Cursor)",
-        englishLabel = "Move Cursor"
+        englishLabel = "Cursor Scrubbing"
+    ),
+    SWITCH_LANGUAGE_ONLY(
+        id = "switch_language_only",
+        arabicLabel = "تبديل اللغة فقط (AR ↔ EN)",
+        englishLabel = "Language Switch Only"
     );
 
     companion object {
-        fun fromId(id: String): SpacebarSwipeMode =
-            entries.firstOrNull { it.id == id } ?: SWITCH_LANGUAGE
+        fun fromId(id: String): SpacebarSwipeMode = when (id) {
+            "switch_language", DUAL_SMART.id -> DUAL_SMART
+            CURSOR_MOVE.id -> CURSOR_MOVE
+            SWITCH_LANGUAGE_ONLY.id -> SWITCH_LANGUAGE_ONLY
+            else -> DUAL_SMART
+        }
     }
 }
 
@@ -103,10 +131,18 @@ data class UserPreferences(
     val unfilteredSlangMode: Boolean = true,
     val showQuickDialectBar: Boolean = false,
     val showBottomSystemStrip: Boolean = false,
-    val showKeyPressPopup: Boolean = true,
+    val showKeyPressPopup: Boolean = false,
     val autoCorrectOnSpace: Boolean = false,
     val personalLearningEnabled: Boolean = true,
-    val spacebarSwipeMode: SpacebarSwipeMode = SpacebarSwipeMode.SWITCH_LANGUAGE,
+    val smartEmojiSuggestionsEnabled: Boolean = true,
+    val smartSentenceCompleteEnabled: Boolean = true,
+    val spacebarSwipeMode: SpacebarSwipeMode = SpacebarSwipeMode.DUAL_SMART,
+    val longPressDelayMs: Int = DEFAULT_LONG_PRESS_DELAY_MS,
+    val soundProfile: KeyboardSoundProfile = KeyboardSoundProfile.SILENT,
+    val soundVolume: Float = 0.65f,
+    val respectSilentRinger: Boolean = true,
+    val touchHeatmapJson: String = "",
+    val rerankerWeightsJson: String = "",
     val modelPresetId: String = ModelPreset.GEMINI_3_5_FLASH_LITE.id,
     val customModelId: String = "",
     val heliumThinkingLevel: String = ThinkingLevel.MINIMAL.apiValue,
@@ -146,6 +182,9 @@ data class UserPreferences(
         const val MIN_ROW_HEIGHT_DP = 48
         const val MAX_ROW_HEIGHT_DP = 76
         const val DEFAULT_ROW_HEIGHT_DP = 64
+        const val MIN_LONG_PRESS_DELAY_MS = 150
+        const val MAX_LONG_PRESS_DELAY_MS = 400
+        const val DEFAULT_LONG_PRESS_DELAY_MS = 200
         const val MAX_RECENT_EMOJIS = 48
 
         val defaultRecentEmojis: List<String> = listOf(

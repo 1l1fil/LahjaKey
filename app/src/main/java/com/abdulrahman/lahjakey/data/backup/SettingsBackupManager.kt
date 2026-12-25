@@ -12,6 +12,7 @@ import com.abdulrahman.lahjakey.data.local.TextShortcutDao
 import com.abdulrahman.lahjakey.data.local.TextShortcutEntity
 import com.abdulrahman.lahjakey.data.preferences.AppLanguage
 import com.abdulrahman.lahjakey.data.preferences.ConversionMode
+import com.abdulrahman.lahjakey.data.preferences.KeyboardSoundProfile
 import com.abdulrahman.lahjakey.data.preferences.KeyboardThemeId
 import com.abdulrahman.lahjakey.data.preferences.OneHandedMode
 import com.abdulrahman.lahjakey.data.preferences.SpacebarSwipeMode
@@ -32,7 +33,7 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class LahjaBackupPayload(
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val appLanguage: String = "ar",
     val selectedDialectId: String = "iraqi",
     val selectedToneId: String = "natural",
@@ -43,10 +44,16 @@ data class LahjaBackupPayload(
     val unfilteredSlangMode: Boolean = true,
     val showQuickDialectBar: Boolean = false,
     val showBottomSystemStrip: Boolean = false,
-    val showKeyPressPopup: Boolean = true,
+    val showKeyPressPopup: Boolean = false,
     val autoCorrectOnSpace: Boolean = false,
     val personalLearningEnabled: Boolean = true,
-    val spacebarSwipeMode: String = "switch_language",
+    val smartEmojiSuggestionsEnabled: Boolean = true,
+    val smartSentenceCompleteEnabled: Boolean = true,
+    val spacebarSwipeMode: String = "dual_smart",
+    val longPressDelayMs: Int = 200,
+    val soundProfile: String = "silent",
+    val soundVolume: Float = 0.65f,
+    val respectSilentRinger: Boolean = true,
     val modelPresetId: String = "gemini_3_5_flash_lite",
     val customModelId: String = "",
     val heliumThinkingLevel: String = "minimal",
@@ -164,7 +171,13 @@ class SettingsBackupManager(
             showKeyPressPopup = prefs.showKeyPressPopup,
             autoCorrectOnSpace = prefs.autoCorrectOnSpace,
             personalLearningEnabled = prefs.personalLearningEnabled,
+            smartEmojiSuggestionsEnabled = prefs.smartEmojiSuggestionsEnabled,
+            smartSentenceCompleteEnabled = prefs.smartSentenceCompleteEnabled,
             spacebarSwipeMode = prefs.spacebarSwipeMode.id,
+            longPressDelayMs = prefs.longPressDelayMs,
+            soundProfile = prefs.soundProfile.id,
+            soundVolume = prefs.soundVolume,
+            respectSilentRinger = prefs.respectSilentRinger,
             modelPresetId = prefs.modelPresetId,
             customModelId = prefs.customModelId,
             heliumThinkingLevel = prefs.heliumThinkingLevel,
@@ -230,7 +243,7 @@ class SettingsBackupManager(
     suspend fun importFromJson(rawJson: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val payload = json.decodeFromString<LahjaBackupPayload>(rawJson.trim())
-            require(payload.schemaVersion in 1..3) { "Unsupported backup schema version" }
+            require(payload.schemaVersion in 1..4) { "Unsupported backup schema version" }
 
             prefsRepo.setAppLanguage(AppLanguage.fromCode(payload.appLanguage))
             prefsRepo.setSelectedDialect(ArabicDialect.fromId(payload.selectedDialectId))
@@ -249,7 +262,13 @@ class SettingsBackupManager(
             prefsRepo.setShowKeyPressPopup(payload.showKeyPressPopup)
             prefsRepo.setAutoCorrectOnSpace(payload.autoCorrectOnSpace)
             prefsRepo.setPersonalLearningEnabled(payload.personalLearningEnabled)
+            prefsRepo.setSmartEmojiSuggestionsEnabled(payload.smartEmojiSuggestionsEnabled)
+            prefsRepo.setSmartSentenceCompleteEnabled(payload.smartSentenceCompleteEnabled)
             prefsRepo.setSpacebarSwipeMode(SpacebarSwipeMode.fromId(payload.spacebarSwipeMode))
+            prefsRepo.setLongPressDelayMs(payload.longPressDelayMs)
+            prefsRepo.setSoundProfile(KeyboardSoundProfile.fromId(payload.soundProfile))
+            prefsRepo.setSoundVolume(payload.soundVolume)
+            prefsRepo.setRespectSilentRinger(payload.respectSilentRinger)
             prefsRepo.setModelConfig(
                 preset = ModelPreset.fromId(payload.modelPresetId),
                 customModelId = payload.customModelId,

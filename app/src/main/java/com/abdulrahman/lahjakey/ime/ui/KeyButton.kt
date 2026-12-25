@@ -16,10 +16,12 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +32,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -48,34 +49,41 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.abdulrahman.lahjakey.data.preferences.SpacebarSwipeMode
+import com.abdulrahman.lahjakey.data.preferences.UserPreferences
+import com.abdulrahman.lahjakey.ime.gesture.SpacebarEvent
+import com.abdulrahman.lahjakey.ime.gesture.SpacebarGestureStateMachine
 import com.abdulrahman.lahjakey.ime.layout.KeySpec
 import com.abdulrahman.lahjakey.ime.layout.KeyType
-import com.abdulrahman.lahjakey.ime.layout.KeyboardMode
 import com.abdulrahman.lahjakey.ime.layout.ShiftState
 import com.abdulrahman.lahjakey.ime.layout.SmartEnterAction
 import com.abdulrahman.lahjakey.ui.theme.IbmPlexSansArabic
 import com.abdulrahman.lahjakey.ui.theme.KeyboardPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
+import kotlin.math.max
 
 @Composable
 fun KeyButton(
     spec: KeySpec,
     palette: KeyboardPalette,
     showBorders: Boolean,
-    showKeyPressPopup: Boolean = true,
-    spacebarSwipeMode: SpacebarSwipeMode = SpacebarSwipeMode.SWITCH_LANGUAGE,
+    showKeyPressPopup: Boolean = false,
+    spacebarSwipeMode: SpacebarSwipeMode = SpacebarSwipeMode.DUAL_SMART,
+    longPressDelayMs: Int = UserPreferences.DEFAULT_LONG_PRESS_DELAY_MS,
+    isLeftEdgeKey: Boolean = false,
+    isRightEdgeKey: Boolean = false,
     shiftState: ShiftState,
     smartEnterAction: SmartEnterAction,
     isArabicAppUi: Boolean,
@@ -90,22 +98,34 @@ fun KeyButton(
     onBackspaceHoldEnd: () -> Unit,
     onBackspaceWordDelete: () -> Unit,
     onEnterLongPressNewline: () -> Unit,
-    onSwitchLanguageDirect: (KeyboardMode) -> Unit = {},
-    onSwitchSystemIme: () -> Unit = {}
+    onKeyTouchOffset: (String, Float, Float) -> Unit = { _, _, _ -> },
+    onHapticTick: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val scrubStepPx = remember(density) { with(density) { 18.dp.toPx() } }
-    val langSwipeThresholdPx = remember(density) { with(density) { 30.dp.toPx() } }
-    val langFlingThresholdPx = remember(density) { with(density) { 18.dp.toPx() } }
+    val systemGestures = WindowInsets.systemGestures
+    val minEdgeZonePx = remember(density) { with(density) { 20.dp.toPx() } }
+    val edgeZoneLeftPx = max(minEdgeZonePx, systemGestures.getLeft(density, LayoutDirection.Ltr).toFloat())
+    val edgeZoneRightPx = max(minEdgeZonePx, systemGestures.getRight(density, LayoutDirection.Ltr).toFloat())
+    val edgeBackCancelPx = remember(density) { with(density) { 12.dp.toPx() } }
     val wordDeleteSwipePx = remember(density) { with(density) { 54.dp.toPx() } }
     val variantStepPx = remember(density) { with(density) { 34.dp.toPx() } }
+    val spaceMachine = remember(density, spec.id) {
+        SpacebarGestureStateMachine(
+            swipeThresholdPx = with(density) { SpacebarGestureStateMachine.SWIPE_LANGUAGE_DP.dp.toPx() },
+            holdDriftLimitPx = with(density) { SpacebarGestureStateMachine.HOLD_DRIFT_DP.dp.toPx() },
+            cursorStepPx = with(density) { SpacebarGestureStateMachine.CURSOR_STEP_DP.dp.toPx() },
+            longPressTimeoutMs = SpacebarGestureStateMachine.LONG_PRESS_CURSOR_MS
+        )
+    }
 
+    var keyWidthPx by remember(spec.id) { mutableIntStateOf(0) }
+    var keyHeightPx by remember(spec.id) { mutableIntStateOf(0) }
     var isPressed by remember(spec.id) { mutableStateOf(false) }
     var showVariants by remember(spec.id) { mutableStateOf(false) }
     var selectedVariantIndex by remember(spec.id) { mutableIntStateOf(0) }
     var showEnterMenu by remember(spec.id) { mutableStateOf(false) }
-    var showSpaceLangMenu by remember(spec.id) { mutableStateOf(false) }
+    var spaceCursorScrubbing by remember(spec.id) { mutableStateOf(false) }
     var spaceSlideDir by remember(spec.id) { mutableIntStateOf(1) }
 
     val currentOnKeyPress by rememberUpdatedState(onKeyPress)
@@ -113,11 +133,16 @@ fun KeyButton(
     val currentOnSpaceScrub by rememberUpdatedState(onSpaceScrub)
     val currentOnSpaceSwipeLang by rememberUpdatedState(onSpaceSwipeLanguage)
     val currentSpaceSwipeMode by rememberUpdatedState(spacebarSwipeMode)
+    val currentLongPressDelayMs by rememberUpdatedState(longPressDelayMs)
     val currentOnBsStart by rememberUpdatedState(onBackspaceHoldStart)
     val currentOnBsEnd by rememberUpdatedState(onBackspaceHoldEnd)
     val currentOnWordDelete by rememberUpdatedState(onBackspaceWordDelete)
     val currentOnEnterNewline by rememberUpdatedState(onEnterLongPressNewline)
     val currentIsRtl by rememberUpdatedState(isRtlTypingMode)
+    val currentOnTouchOffset by rememberUpdatedState(onKeyTouchOffset)
+    val currentOnHapticTick by rememberUpdatedState(onHapticTick)
+    val currentLeftEdge by rememberUpdatedState(isLeftEdgeKey)
+    val currentRightEdge by rememberUpdatedState(isRightEdgeKey)
 
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.94f else 1f,
@@ -135,6 +160,7 @@ fun KeyButton(
         isBorderless -> Color.Transparent
         isEnter -> palette.accent
         isShiftActive -> palette.accentSoft
+        spec.type == KeyType.SPACE && spaceCursorScrubbing -> palette.accentSoft
         isPressed -> palette.keyPressed
         spec.isCapsule -> palette.specialKeySurface
         isSpecial -> palette.specialKeySurface
@@ -142,11 +168,13 @@ fun KeyButton(
     }
     val textColor: Color = when {
         isEnter -> palette.onAccent
-        isShiftActive -> palette.accent
+        isShiftActive || (spec.type == KeyType.SPACE && spaceCursorScrubbing) -> palette.accent
         else -> palette.keyText
     }
-    val displayLabel = when (spec.type) {
-        KeyType.SHIFT -> if (shiftState == ShiftState.CAPS_LOCK) "⇪" else "⇧"
+    val displayLabel = when {
+        spec.type == KeyType.SHIFT -> if (shiftState == ShiftState.CAPS_LOCK) "⇪" else "⇧"
+        spec.type == KeyType.SPACE && spaceCursorScrubbing ->
+            if (isArabicAppUi) "◄ تحريك المؤشر ►" else "◄ Move Cursor ►"
         else -> spec.label
     }
 
@@ -159,13 +187,23 @@ fun KeyButton(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val downTimeMs = System.currentTimeMillis()
+            val downX = down.position.x
+            val downY = down.position.y
+            val inLeftEdge = currentLeftEdge && downX <= edgeZoneLeftPx
+            val inRightEdge = currentRightEdge && keyWidthPx > 0 && (keyWidthPx - downX) <= edgeZoneRightPx
+            val inEdgeZone = inLeftEdge || inRightEdge
+
             isPressed = true
             var consumedAsLongOrSwipe = false
-            var spaceSwitchedThisGesture = false
-            var spaceCursorModeAfterLongPress = false
+            var canceledByEdgeGesture = false
             var accumX = 0f
-            var lastX = down.position.x
-            var scrubAccumulator = 0f
+            var lastX = downX
+
+            if (spec.type == KeyType.SPACE) {
+                spaceMachine.reset()
+                spaceCursorScrubbing = false
+            }
+
             val canLongPress = spec.longPressOptions.isNotEmpty() ||
                 spec.type == KeyType.ENTER ||
                 spec.type == KeyType.BACKSPACE ||
@@ -175,10 +213,12 @@ fun KeyButton(
                     delay(
                         when (spec.type) {
                             KeyType.BACKSPACE -> 260L
-                            KeyType.SPACE -> 440L
-                            else -> 320L
+                            KeyType.SPACE -> SpacebarGestureStateMachine.LONG_PRESS_CURSOR_MS
+                            KeyType.ENTER -> 320L
+                            else -> currentLongPressDelayMs.toLong().coerceIn(150L, 400L)
                         }
                     )
+                    if (canceledByEdgeGesture) return@launch
                     when {
                         spec.type == KeyType.BACKSPACE -> {
                             consumedAsLongOrSwipe = true
@@ -186,16 +226,24 @@ fun KeyButton(
                         }
                         spec.type == KeyType.ENTER -> {
                             consumedAsLongOrSwipe = true
+                            currentOnHapticTick()
                             showEnterMenu = true
                         }
                         spec.type == KeyType.SPACE -> {
-                            consumedAsLongOrSwipe = true
-                            spaceCursorModeAfterLongPress = true
-                            showSpaceLangMenu = true
+                            val event = spaceMachine.onLongPressTimeout(
+                                elapsedMs = SpacebarGestureStateMachine.LONG_PRESS_CURSOR_MS,
+                                setting = currentSpaceSwipeMode
+                            )
+                            if (event is SpacebarEvent.EnterCursorMode) {
+                                consumedAsLongOrSwipe = true
+                                spaceCursorScrubbing = true
+                                currentOnHapticTick()
+                            }
                         }
                         spec.longPressOptions.isNotEmpty() -> {
                             consumedAsLongOrSwipe = true
                             selectedVariantIndex = 0
+                            currentOnHapticTick()
                             showVariants = true
                         }
                     }
@@ -207,41 +255,56 @@ fun KeyButton(
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) {
-                        change.consume()
+                        if (!canceledByEdgeGesture) change.consume()
                         break
                     }
                     val dx = change.position.x - lastX
                     lastX = change.position.x
                     accumX += dx
 
+                    // Do NOT swallow Android system side-edge Back gestures from outer columns
+                    if (inEdgeZone && !consumedAsLongOrSwipe && !showVariants) {
+                        val inwardSwipe = (inLeftEdge && accumX > edgeBackCancelPx) ||
+                            (inRightEdge && accumX < -edgeBackCancelPx)
+                        if (inwardSwipe) {
+                            longPressJob?.cancel()
+                            canceledByEdgeGesture = true
+                            isPressed = false
+                            break
+                        }
+                    }
+
                     when {
                         spec.type == KeyType.SPACE -> {
                             val elapsedMs = System.currentTimeMillis() - downTimeMs
-                            val useCursorScrub = currentSpaceSwipeMode == SpacebarSwipeMode.CURSOR_MOVE ||
-                                spaceCursorModeAfterLongPress
-                            if (!useCursorScrub) {
-                                // Fast horizontal swipe switches Arabic <-> English strictly ONCE per gesture
-                                val isFastFlick = elapsedMs < 140L && abs(accumX) >= langFlingThresholdPx
-                                if (!spaceSwitchedThisGesture && (abs(accumX) >= langSwipeThresholdPx || isFastFlick)) {
+                            when (
+                                val spEvent = spaceMachine.onHorizontalDrag(
+                                    dx = dx,
+                                    elapsedMs = elapsedMs,
+                                    setting = currentSpaceSwipeMode,
+                                    isRtlTypingMode = currentIsRtl
+                                )
+                            ) {
+                                is SpacebarEvent.SwitchLanguage -> {
                                     longPressJob?.cancel()
-                                    spaceSwitchedThisGesture = true
                                     consumedAsLongOrSwipe = true
-                                    spaceSlideDir = if (accumX >= 0f) 1 else -1
+                                    spaceSlideDir = spEvent.slideDirection
+                                    currentOnHapticTick()
                                     currentOnSpaceSwipeLang()
                                 }
-                            } else if (!spaceSwitchedThisGesture) {
-                                scrubAccumulator += dx
-                                if (abs(scrubAccumulator) >= scrubStepPx) {
+                                SpacebarEvent.EnterCursorMode -> {
                                     longPressJob?.cancel()
-                                    showSpaceLangMenu = false
-                                    val rawSteps = (scrubAccumulator / scrubStepPx).toInt()
-                                    scrubAccumulator -= rawSteps * scrubStepPx
-                                    val delta = if (currentIsRtl) -rawSteps else rawSteps
-                                    if (delta != 0) {
-                                        consumedAsLongOrSwipe = true
-                                        currentOnSpaceScrub(delta)
-                                    }
+                                    consumedAsLongOrSwipe = true
+                                    spaceCursorScrubbing = true
+                                    currentOnHapticTick()
                                 }
+                                is SpacebarEvent.ScrubCursor -> {
+                                    longPressJob?.cancel()
+                                    consumedAsLongOrSwipe = true
+                                    spaceCursorScrubbing = true
+                                    currentOnSpaceScrub(spEvent.stepDelta)
+                                }
+                                else -> Unit
                             }
                         }
                         spec.type == KeyType.BACKSPACE -> {
@@ -262,17 +325,33 @@ fun KeyButton(
                 if (spec.type == KeyType.BACKSPACE) {
                     currentOnBsEnd()
                 }
-                when {
-                    showVariants && spec.longPressOptions.isNotEmpty() -> {
-                        val chosen = spec.longPressOptions.getOrNull(selectedVariantIndex)
-                        showVariants = false
-                        if (!chosen.isNullOrEmpty()) {
-                            currentOnCommitPopup(chosen)
+                val spaceReleaseEvent = if (spec.type == KeyType.SPACE) spaceMachine.onRelease() else null
+                spaceCursorScrubbing = false
+                if (!canceledByEdgeGesture) {
+                    when {
+                        showVariants && spec.longPressOptions.isNotEmpty() -> {
+                            val chosen = spec.longPressOptions.getOrNull(selectedVariantIndex)
+                            showVariants = false
+                            if (!chosen.isNullOrEmpty()) {
+                                currentOnCommitPopup(chosen)
+                            }
+                        }
+                        spec.type == KeyType.SPACE -> {
+                            if (spaceReleaseEvent is SpacebarEvent.CommitSpace && !consumedAsLongOrSwipe) {
+                                currentOnKeyPress(spec)
+                            }
+                        }
+                        !consumedAsLongOrSwipe && !showEnterMenu -> {
+                            if (spec.type == KeyType.CHAR && keyWidthPx > 0 && keyHeightPx > 0) {
+                                val normDx = ((downX - keyWidthPx / 2f) / keyWidthPx).coerceIn(-0.5f, 0.5f)
+                                val normDy = ((downY - keyHeightPx / 2f) / keyHeightPx).coerceIn(-0.5f, 0.5f)
+                                currentOnTouchOffset(spec.output, normDx, normDy)
+                            }
+                            currentOnKeyPress(spec)
                         }
                     }
-                    !consumedAsLongOrSwipe && !showEnterMenu && !showSpaceLangMenu -> {
-                        currentOnKeyPress(spec)
-                    }
+                } else {
+                    showVariants = false
                 }
                 isPressed = false
             }
@@ -283,6 +362,10 @@ fun KeyButton(
         modifier = modifier
             .height(heightDp.dp)
             .padding(horizontal = 2.dp, vertical = 4.dp)
+            .onSizeChanged {
+                keyWidthPx = it.width
+                keyHeightPx = it.height
+            }
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -477,78 +560,6 @@ fun KeyButton(
                                 fontFamily = IbmPlexSansArabic
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        // Long-press Spacebar language & system IME switcher popup
-        if (showSpaceLangMenu) {
-            val popupOffsetY = with(density) { (-(heightDp + 12f)).dp.roundToPx() }
-            Popup(
-                alignment = Alignment.TopCenter,
-                offset = IntOffset(0, popupOffsetY),
-                onDismissRequest = { showSpaceLangMenu = false },
-                properties = PopupProperties(focusable = false)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .shadow(10.dp, popupShape)
-                        .background(palette.popupSurface, popupShape)
-                        .border(1.dp, palette.keyBorder, popupShape)
-                        .padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .background(if (isRtlTypingMode) palette.accent else palette.keySurface, RoundedCornerShape(8.dp))
-                            .clickable {
-                                showSpaceLangMenu = false
-                                onSwitchLanguageDirect(KeyboardMode.ARABIC)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = "العربية",
-                            color = if (isRtlTypingMode) palette.onAccent else palette.keyText,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = IbmPlexSansArabic
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .background(if (!isRtlTypingMode) palette.accent else palette.keySurface, RoundedCornerShape(8.dp))
-                            .clickable {
-                                showSpaceLangMenu = false
-                                onSwitchLanguageDirect(KeyboardMode.ENGLISH)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = "English",
-                            color = if (!isRtlTypingMode) palette.onAccent else palette.keyText,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = IbmPlexSansArabic
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .background(palette.keySurface, RoundedCornerShape(8.dp))
-                            .clickable {
-                                showSpaceLangMenu = false
-                                onSwitchSystemIme()
-                            }
-                            .padding(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Language,
-                            contentDescription = "Switch IME",
-                            tint = palette.keyText,
-                            modifier = Modifier.size(18.dp)
-                        )
                     }
                 }
             }

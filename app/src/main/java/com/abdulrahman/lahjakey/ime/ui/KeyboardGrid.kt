@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.abdulrahman.lahjakey.data.preferences.SpacebarSwipeMode
+import com.abdulrahman.lahjakey.data.preferences.UserPreferences
 import com.abdulrahman.lahjakey.ime.layout.KeySpec
 import com.abdulrahman.lahjakey.ime.layout.KeyboardLayouts
 import com.abdulrahman.lahjakey.ime.layout.KeyboardMode
@@ -28,8 +29,9 @@ fun KeyboardGrid(
     shiftState: ShiftState,
     showNumbersRow: Boolean,
     showKeyBorders: Boolean,
-    showKeyPressPopup: Boolean = true,
-    spacebarSwipeMode: SpacebarSwipeMode = SpacebarSwipeMode.SWITCH_LANGUAGE,
+    showKeyPressPopup: Boolean = false,
+    spacebarSwipeMode: SpacebarSwipeMode = SpacebarSwipeMode.DUAL_SMART,
+    longPressDelayMs: Int = UserPreferences.DEFAULT_LONG_PRESS_DELAY_MS,
     smartEnterAction: SmartEnterAction,
     rowHeightDp: Int,
     isSplitTablet: Boolean,
@@ -43,8 +45,8 @@ fun KeyboardGrid(
     onBackspaceHoldEnd: () -> Unit,
     onBackspaceWordDelete: () -> Unit,
     onEnterLongPressNewline: () -> Unit,
-    onSwitchLanguageDirect: (KeyboardMode) -> Unit,
-    onSwitchSystemIme: () -> Unit,
+    onKeyTouchOffset: (String, Float, Float) -> Unit = { _, _, _ -> },
+    onHapticTick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val rows = remember(mode, shiftState, showNumbersRow) {
@@ -55,6 +57,7 @@ fun KeyboardGrid(
     val isRtlTypingMode = mode == KeyboardMode.ARABIC || mode == KeyboardMode.ARABIC_ALT
 
     // CRITICAL RTL MIRRORING GUARD: Physical key coordinates are strictly LEFT -> RIGHT.
+    // NEVER call setSystemGestureExclusionRects here so Android edge Back gestures work cleanly.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(
             modifier = modifier
@@ -72,13 +75,16 @@ fun KeyboardGrid(
                     val (leftHalf, rightHalf) = remember(row) { KeyboardLayouts.splitRow(row) }
                     Row(modifier = Modifier.fillMaxWidth()) {
                         Row(modifier = Modifier.weight(1f)) {
-                            leftHalf.forEach { spec ->
+                            leftHalf.forEachIndexed { colIndex, spec ->
                                 KeyButton(
                                     spec = spec,
                                     palette = palette,
                                     showBorders = showKeyBorders,
                                     showKeyPressPopup = showKeyPressPopup,
                                     spacebarSwipeMode = spacebarSwipeMode,
+                                    longPressDelayMs = longPressDelayMs,
+                                    isLeftEdgeKey = colIndex == 0,
+                                    isRightEdgeKey = false,
                                     shiftState = shiftState,
                                     smartEnterAction = smartEnterAction,
                                     isArabicAppUi = isArabicAppUi,
@@ -93,20 +99,23 @@ fun KeyboardGrid(
                                     onBackspaceHoldEnd = onBackspaceHoldEnd,
                                     onBackspaceWordDelete = onBackspaceWordDelete,
                                     onEnterLongPressNewline = onEnterLongPressNewline,
-                                    onSwitchLanguageDirect = onSwitchLanguageDirect,
-                                    onSwitchSystemIme = onSwitchSystemIme
+                                    onKeyTouchOffset = onKeyTouchOffset,
+                                    onHapticTick = onHapticTick
                                 )
                             }
                         }
                         Spacer(modifier = Modifier.width(64.dp))
                         Row(modifier = Modifier.weight(1f)) {
-                            rightHalf.forEach { spec ->
+                            rightHalf.forEachIndexed { colIndex, spec ->
                                 KeyButton(
                                     spec = spec,
                                     palette = palette,
                                     showBorders = showKeyBorders,
                                     showKeyPressPopup = showKeyPressPopup,
                                     spacebarSwipeMode = spacebarSwipeMode,
+                                    longPressDelayMs = longPressDelayMs,
+                                    isLeftEdgeKey = false,
+                                    isRightEdgeKey = colIndex == rightHalf.lastIndex,
                                     shiftState = shiftState,
                                     smartEnterAction = smartEnterAction,
                                     isArabicAppUi = isArabicAppUi,
@@ -121,8 +130,8 @@ fun KeyboardGrid(
                                     onBackspaceHoldEnd = onBackspaceHoldEnd,
                                     onBackspaceWordDelete = onBackspaceWordDelete,
                                     onEnterLongPressNewline = onEnterLongPressNewline,
-                                    onSwitchLanguageDirect = onSwitchLanguageDirect,
-                                    onSwitchSystemIme = onSwitchSystemIme
+                                    onKeyTouchOffset = onKeyTouchOffset,
+                                    onHapticTick = onHapticTick
                                 )
                             }
                         }
@@ -137,13 +146,16 @@ fun KeyboardGrid(
                                 ) 14.dp else 0.dp
                             )
                     ) {
-                        row.forEach { spec ->
+                        row.forEachIndexed { colIndex, spec ->
                             KeyButton(
                                 spec = spec,
                                 palette = palette,
                                 showBorders = showKeyBorders,
                                 showKeyPressPopup = showKeyPressPopup,
                                 spacebarSwipeMode = spacebarSwipeMode,
+                                longPressDelayMs = longPressDelayMs,
+                                isLeftEdgeKey = colIndex == 0,
+                                isRightEdgeKey = colIndex == row.lastIndex,
                                 shiftState = shiftState,
                                 smartEnterAction = smartEnterAction,
                                 isArabicAppUi = isArabicAppUi,
@@ -158,8 +170,8 @@ fun KeyboardGrid(
                                 onBackspaceHoldEnd = onBackspaceHoldEnd,
                                 onBackspaceWordDelete = onBackspaceWordDelete,
                                 onEnterLongPressNewline = onEnterLongPressNewline,
-                                onSwitchLanguageDirect = onSwitchLanguageDirect,
-                                onSwitchSystemIme = onSwitchSystemIme
+                                onKeyTouchOffset = onKeyTouchOffset,
+                                onHapticTick = onHapticTick
                             )
                         }
                     }

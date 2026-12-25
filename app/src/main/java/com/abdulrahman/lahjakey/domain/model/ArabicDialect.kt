@@ -200,7 +200,7 @@ enum class ArabicDialect(
         linguisticGuide = """
             Authentic Moroccan Darija written in natural Arabic script (الدارجة المغربية بالحروف العربية).
             Use real Darija vocabulary & morphology: كيداير/كيدايرة، لاباس، شنو/أشنو، دابا، بزاف، مزيان، باغي/بغيت، ما كاينش/كاين، كـ/تـ present prefix (كندير، كنمشي)، غادي future (غادي نشوف)، ما...ش negation (ما عرفتش)، علاش، فين، واش، عافاك، شكرا بزاف، تبارك الله عليك، مرحبا بيك، واخا، صافي.
-            Write clearly in Arabic script (no Latin Arabizi unless user text is English).
+            Write clearly in Arabic script (unless user text is English).
         """.trimIndent()
     ),
     ALGERIAN(
